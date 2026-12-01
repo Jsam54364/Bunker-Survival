@@ -1,0 +1,31 @@
+// Upscale filter for the 448-line frame. With `composite` on: a subtle composite-video
+// look (slightly soft luma, chroma smeared to the right) and faint scanlines, one per
+// source line. Off: plain bilinear upscale.
+shader_type canvas_item;
+
+uniform float composite = 1.0;
+uniform vec2 source_size = vec2(640.0, 448.0);
+uniform float scanlines = 0.14;
+uniform float softness = 0.5;
+uniform float bleed = 0.55;
+
+const mat3 TO_YIQ = mat3(vec3(0.299, 0.596, 0.211), vec3(0.587, -0.274, -0.523), vec3(0.114, -0.322, 0.312));
+const mat3 TO_RGB = mat3(vec3(1.0, 1.0, 1.0), vec3(0.956, -0.272, -1.106), vec3(0.621, -0.647, 1.703));
+
+void fragment() {
+	vec3 c = texture(TEXTURE, UV).rgb;
+	if (composite > 0.5) {
+		vec2 px = vec2(1.0 / source_size.x, 0.0);
+		vec3 l1 = texture(TEXTURE, UV - px).rgb;
+		vec3 r1 = texture(TEXTURE, UV + px).rgb;
+		vec3 l2 = texture(TEXTURE, UV - px * 2.0).rgb;
+		vec3 soft = mix(c, (l1 + c * 2.0 + r1) * 0.25, softness);
+		vec3 smear = (c + l1 + l2) * 0.3333;
+		vec3 y = TO_YIQ * soft;
+		vec3 iq = TO_YIQ * mix(soft, smear, bleed);
+		c = TO_RGB * vec3(y.x, iq.y, iq.z);
+		float s = sin(UV.y * source_size.y * 3.14159265);
+		c *= (1.0 - scanlines) + scanlines * 1.6 * s * s;
+	}
+	COLOR = vec4(clamp(c, 0.0, 1.0), 1.0);
+}

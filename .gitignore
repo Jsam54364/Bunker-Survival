@@ -1,0 +1,6 @@
+# Godot
+.godot/
+build/
+*.tmp
+# Python caches from the asset tools
+__pycache__/

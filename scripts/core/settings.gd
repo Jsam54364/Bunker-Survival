@@ -1,0 +1,39 @@
+extends Node
+## Player settings (autoload "Settings"), saved to user://settings.cfg.
+
+signal changed(key: String)
+
+const PATH := "user://settings.cfg"
+const DEFAULTS := {
+	"tv_filter": true,         # composite blur + scanlines on the upscale
+	"look_sensitivity": 1.0,
+	"invert_look": false,
+	"show_fps": false,
+}
+
+var _values: Dictionary = {}
+
+
+func _ready() -> void:
+	_values = DEFAULTS.duplicate()
+	var cfg := ConfigFile.new()
+	if cfg.load(PATH) == OK:
+		for key in DEFAULTS:
+			var v: Variant = cfg.get_value("settings", key, DEFAULTS[key])
+			if typeof(v) == typeof(DEFAULTS[key]):
+				_values[key] = v
+
+
+func get_value(key: String) -> Variant:
+	return _values.get(key, DEFAULTS.get(key))
+
+
+func set_value(key: String, value: Variant) -> void:
+	if _values.get(key) == value:
+		return
+	_values[key] = value
+	var cfg := ConfigFile.new()
+	for k in _values:
+		cfg.set_value("settings", k, _values[k])
+	cfg.save(PATH)
+	changed.emit(key)

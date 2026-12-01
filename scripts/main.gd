@@ -1,0 +1,184 @@
+extends Node
+## Root scene. Renders the 3D world into a low-res SubViewport (448 lines tall, like PS2
+## games) and upscales it to the screen through the post filter. Routes touch input to the
+## player and the world, and owns the pause menu.
+##
+## The viewport is 448 lines tall and as wide as your screen's shape needs (about 990 on a
+## 20:9 phone), so nothing is squashed or letterboxed.
+
+const SOURCE_HEIGHT := 448
+const INTERACT_RANGE := 2.6
+const TAP_SLOP := 10.0   # extra rays this many viewport pixels around a tap
+
+var world_vp: SubViewport
+var screen: TextureRect
+var post: ShaderMaterial
+var controls: TouchControls
+var menu: PauseMenu
+var pause_button: Button
+var fps_label: Label
+var level: TestRoom
+var player: Player
+
+var _pending_taps: Array[Vector2] = []
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+	world_vp = SubViewport.new()
+	world_vp.name = "World"
+	world_vp.process_mode = Node.PROCESS_MODE_PAUSABLE
+	world_vp.msaa_3d = Viewport.MSAA_DISABLED
+	world_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	world_vp.positional_shadow_atlas_size = 0
+	world_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	world_vp.audio_listener_enable_3d = true
+	world_vp.size = Vector2i(640, SOURCE_HEIGHT)
+	add_child(world_vp)
+
+	var base := CanvasLayer.new()
+	base.layer = 0
+	add_child(base)
+	screen = TextureRect.new()
+	screen.name = "Screen"
+	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	screen.stretch_mode = TextureRect.STRETCH_SCALE
+	screen.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	screen.texture = world_vp.get_texture()
+	post = ShaderMaterial.new()
+	post.shader = preload("res://shaders/ps2_post.gdshader")
+	screen.material = post
+	base.add_child(screen)
+
+	var ui := CanvasLayer.new()
+	ui.layer = 1
+	add_child(ui)
+	controls = TouchControls.new()
+	controls.process_mode = Node.PROCESS_MODE_PAUSABLE
+	controls.look.connect(func(d: Vector2) -> void: player.look(d))
+	controls.tap.connect(_on_tap)
+	ui.add_child(controls)
+
+	pause_button = Button.new()
+	pause_button.text = "II"
+	pause_button.flat = true
+	pause_button.focus_mode = Control.FOCUS_NONE
+	pause_button.add_theme_font_size_override("font_size", 30)
+	pause_button.add_theme_color_override("font_color", Color(0.85, 0.82, 0.72))
+	pause_button.anchor_left = 1.0
+	pause_button.anchor_right = 1.0
+	pause_button.offset_left = -104.0
+	pause_button.offset_right = -20.0
+	pause_button.offset_top = 16.0
+	pause_button.offset_bottom = 100.0
+	pause_button.pressed.connect(func() -> void: menu.open())
+	ui.add_child(pause_button)
+	controls.blockers.append(pause_button)
+
+	fps_label = Label.new()
+	fps_label.position = Vector2(18, 12)
+	fps_label.add_theme_font_size_override("font_size", 22)
+	fps_label.add_theme_color_override("font_color", Color(0.7, 0.9, 0.6, 0.8))
+	ui.add_child(fps_label)
+
+	menu = PauseMenu.new()
+	menu.closed.connect(func() -> void: controls.release_all())
+	ui.add_child(menu)
+
+	level = TestRoom.new()
+	level.name = "TestRoom"
+	world_vp.add_child(level)
+	player = Player.new()
+	player.name = "Player"
+	world_vp.add_child(player)
+	player.global_position = level.spawn_position
+	player.face(level.spawn_yaw)
+
+	Settings.changed.connect(_apply_settings)
+	_apply_settings("")
+	get_viewport().size_changed.connect(_on_resize)
+	_on_resize()
+
+
+func _on_resize() -> void:
+	var s := get_viewport().get_visible_rect().size
+	var aspect := s.x / maxf(s.y, 1.0)
+	var w := clampi(int(round(SOURCE_HEIGHT * aspect * 0.5)) * 2, SOURCE_HEIGHT, 1280)
+	world_vp.size = Vector2i(w, SOURCE_HEIGHT)
+	post.set_shader_parameter(&"source_size", Vector2(w, SOURCE_HEIGHT))
+
+
+func _apply_settings(_key: String) -> void:
+	post.set_shader_parameter(&"composite", 1.0 if Settings.get_value("tv_filter") else 0.0)
+	fps_label.visible = bool(Settings.get_value("show_fps"))
+
+
+func _process(delta: float) -> void:
+	if not get_tree().paused:
+		player.move_input = controls.move_vector
+	if fps_label.visible:
+		fps_label.text = "%d fps  ·  %d tris" % [Engine.get_frames_per_second(), level.triangle_total]
+	var idle := (Time.get_ticks_msec() - controls.last_touch_msec) / 1000.0
+	var target_alpha := 0.55 if idle < 3.0 else 0.18
+	pause_button.modulate.a = move_toward(pause_button.modulate.a, target_alpha, delta * 1.5)
+
+
+## Screen position (canvas units) -> world viewport pixel.
+func to_viewport(pos: Vector2) -> Vector2:
+	var s := get_viewport().get_visible_rect().size
+	return pos / s * Vector2(world_vp.size)
+
+
+func _on_tap(pos: Vector2) -> void:
+	_pending_taps.append(to_viewport(pos))
+
+
+func _physics_process(_delta: float) -> void:
+	if _pending_taps.is_empty() or get_tree().paused:
+		return
+	var taps := _pending_taps.duplicate()
+	_pending_taps.clear()
+	for p in taps:
+		var target := pick(p)
+		if target:
+			target.interact(player)
+			Input.vibrate_handheld(18)
+
+
+## The usable thing under a viewport pixel, if any is in reach. Tries a few rays around
+## the point so small switches are easy to hit with a thumb.
+func pick(vp_pos: Vector2) -> Object:
+	var cam := player.camera
+	var space := player.get_world_3d().direct_space_state
+	for off in [Vector2.ZERO, Vector2(TAP_SLOP, 0), Vector2(-TAP_SLOP, 0), Vector2(0, TAP_SLOP), Vector2(0, -TAP_SLOP)]:
+		var from := cam.project_ray_origin(vp_pos + off)
+		var to := from + cam.project_ray_normal(vp_pos + off) * INTERACT_RANGE
+		var q := PhysicsRayQueryParameters3D.create(from, to, 1 | 2, [player.get_rid()])
+		var hit := space.intersect_ray(q)
+		if hit and hit.collider.has_method("interact"):
+			return hit.collider
+	return null
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		if menu.visible:
+			menu.close()
+		else:
+			menu.open()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			if menu and menu.visible:
+				menu.close()
+			elif menu:
+				menu.open()
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED:
+			if menu:
+				controls.release_all()
+				menu.open()

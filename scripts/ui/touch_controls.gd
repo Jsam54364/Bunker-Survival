@@ -1,0 +1,101 @@
+class_name TouchControls
+extends Control
+## Invisible touch controls.
+## Left half: a floating move stick that appears where your thumb lands (only a faint ring
+## while held). Right half: swipe to look; a short tap is a tap on the world.
+
+signal look(delta: Vector2)
+signal tap(pos: Vector2)
+
+const STICK_RADIUS := 86.0     # screen units (1280x720 canvas)
+const DEAD_ZONE := 0.12
+const TAP_MAX_MOVE := 16.0
+const TAP_MAX_TIME := 0.3
+
+var move_vector := Vector2.ZERO   # x right, y forward, length <= 1
+var blockers: Array[Control] = [] # touches that start on these are ignored (e.g. pause button)
+var last_touch_msec := 0
+
+var _move_index := -1
+var _move_origin := Vector2.ZERO
+var _move_pos := Vector2.ZERO
+var _looks := {}   # touch index -> {start: Vector2, msec: int, travel: float}
+var _ring_alpha := 0.0
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		_touch(event)
+	elif event is InputEventScreenDrag:
+		_drag(event)
+
+
+func _touch(e: InputEventScreenTouch) -> void:
+	last_touch_msec = Time.get_ticks_msec()
+	if e.pressed:
+		for b in blockers:
+			if b.is_visible_in_tree() and b.get_global_rect().has_point(e.position):
+				return
+		if e.position.x < size.x * 0.5 and _move_index == -1:
+			_move_index = e.index
+			_move_origin = e.position
+			_move_pos = e.position
+			move_vector = Vector2.ZERO
+		elif e.position.x >= size.x * 0.5 or _move_index != -1:
+			_looks[e.index] = {"start": e.position, "msec": Time.get_ticks_msec(), "travel": 0.0}
+	else:
+		if e.index == _move_index:
+			_move_index = -1
+			move_vector = Vector2.ZERO
+		elif _looks.has(e.index):
+			var t: Dictionary = _looks[e.index]
+			_looks.erase(e.index)
+			if t.travel < TAP_MAX_MOVE and Time.get_ticks_msec() - int(t.msec) < TAP_MAX_TIME * 1000.0:
+				tap.emit(e.position)
+	queue_redraw()
+
+
+func _drag(e: InputEventScreenDrag) -> void:
+	last_touch_msec = Time.get_ticks_msec()
+	if e.index == _move_index:
+		_move_pos = e.position
+		var off := _move_pos - _move_origin
+		if off.length() > STICK_RADIUS:
+			_move_origin = _move_pos - off.normalized() * STICK_RADIUS  # the stick follows your thumb
+			off = _move_pos - _move_origin
+		var v := off / STICK_RADIUS
+		var l := v.length()
+		v = Vector2.ZERO if l < DEAD_ZONE else v.normalized() * ((l - DEAD_ZONE) / (1.0 - DEAD_ZONE))
+		move_vector = Vector2(v.x, -v.y)
+		queue_redraw()
+	elif _looks.has(e.index):
+		_looks[e.index].travel += e.relative.length()
+		look.emit(e.relative)
+
+
+func release_all() -> void:
+	_move_index = -1
+	move_vector = Vector2.ZERO
+	_looks.clear()
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	var target := 1.0 if _move_index != -1 else 0.0
+	var a := move_toward(_ring_alpha, target, delta * (6.0 if target > 0.0 else 3.0))
+	if a != _ring_alpha:
+		_ring_alpha = a
+		queue_redraw()
+
+
+func _draw() -> void:
+	if _ring_alpha <= 0.0:
+		return
+	var c := Color(0.85, 0.82, 0.74, 0.16 * _ring_alpha)
+	draw_arc(_move_origin, STICK_RADIUS, 0.0, TAU, 48, c, 2.0, true)
+	draw_circle(_move_pos if _move_index != -1 else _move_origin, 18.0, Color(c, 0.12 * _ring_alpha))

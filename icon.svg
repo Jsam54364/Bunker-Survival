@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" fill="#14160f"/>
+  <circle cx="128" cy="128" r="104" fill="#3d4130"/>
+  <circle cx="128" cy="128" r="104" fill="none" stroke="#22251b" stroke-width="10"/>
+  <g fill="#c69c22">
+    <rect x="40" y="200" width="176" height="18"/>
+  </g>
+  <g fill="none" stroke="#c69c22" stroke-width="13" stroke-linecap="round">
+    <circle cx="128" cy="118" r="52"/>
+    <line x1="128" y1="118" x2="128" y2="66"/>
+    <line x1="128" y1="118" x2="173" y2="144"/>
+    <line x1="128" y1="118" x2="83" y2="144"/>
+  </g>
+  <circle cx="128" cy="118" r="12" fill="#c69c22"/>
+  <g fill="#14160f">
+    <rect x="52" y="200" width="12" height="18" transform="skewX(-30) translate(115 0)"/>
+    <rect x="80" y="200" width="12" height="18" transform="skewX(-30) translate(115 0)"/>
+    <rect x="108" y="200" width="12" height="18" transform="skewX(-30) translate(115 0)"/>
+    <rect x="136" y="200" width="12" height="18" transform="skewX(-30) translate(115 0)"/>
+    <rect x="164" y="200" width="12" height="18" transform="skewX(-30) translate(115 0)"/>
+    <rect x="192" y="200" width="12" height="18" transform="skewX(-30) translate(115 0)"/>
+  </g>
+</svg>
