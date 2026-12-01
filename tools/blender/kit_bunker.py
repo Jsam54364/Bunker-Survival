@@ -22,25 +22,15 @@ so condition variants are just a different texture on the same mesh.
 Per-piece ambient occlusion is baked with Cycles and stored in the second UV map (u = AO),
 which avoids any colour-space conversion on the way into Godot.
 """
-import json
 import math
 import os
 import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pslib  # noqa: E402
 import bunker_materials as M  # noqa: E402
-import bpy  # noqa: E402
-import bmesh  # noqa: E402
-import numpy as np  # noqa: E402
-from mathutils import Vector  # noqa: E402
-
-OUT = os.path.join(pslib.ROOT, "assets", "kit", "bunker")
-ATLAS_PX = 1024
-CELL_PX = 256
-GUTTER = 8
-USE_PX = CELL_PX - 2 * GUTTER
+import kitlib  # noqa: E402
+from kitlib import H, T, P as _P, vadd, vsub, vmul, vlen, vnorm, vcross  # noqa: E402,F401
 
 # name: (column, row, world size (w, h) in metres, mode, metal, material fn)
 CELLS = {
@@ -61,212 +51,12 @@ CELLS = {
     "wood":      (2, 3, (1.0, 1.0), "tile", False, M.wood),
     "decals":    (3, 3, (1.0, 1.0), "fill", True, None),
 }
-CELL_NAMES = list(CELLS)
-VARIANTS = {"clean": 0.0, "rusted": 1.0}
 
-T = 0.15   # half wall thickness
-H = 3.0    # storey height
+KIT = kitlib.Kit("bunker", CELLS, drawn={"decals": M.decals})
 
 
-# =========================================================================== atlas
-
-def build_atlas():
-    os.makedirs(OUT, exist_ok=True)
-    for variant, r in VARIANTS.items():
-        atlas = np.zeros((ATLAS_PX, ATLAS_PX, 3), np.uint8)
-        for name, (cx, cy, size, mode, metal, fn) in CELLS.items():
-            if fn is None:
-                rgb = M.decals(r, USE_PX)
-            else:
-                rgb = pslib.bake_array(lambda nb, fn=fn, size=size: fn(nb, r, size), size=USE_PX)
-            img8 = pslib.reduce(rgb, colors=256, dither=2.0)
-            tiles = mode == "tile"
-            img8 = pslib.pad(img8, GUTTER, wrap_x=tiles, wrap_y=tiles and name != "wall")
-            atlas[cy * CELL_PX:(cy + 1) * CELL_PX, cx * CELL_PX:(cx + 1) * CELL_PX] = img8
-            print(f"  {variant:6s} {name}")
-        print("atlas ->", pslib.save_rgb(os.path.join(OUT, f"kit_bunker_{variant}.png"), atlas))
-
-
-# =========================================================================== modelling
-
-def B(p):
-    """Godot (x, y, z) -> Blender vector."""
-    return Vector((p[0], -p[2], p[1]))
-
-
-def G(v):
-    """Blender vector -> Godot (x, y, z)."""
-    return (v.x, v.z, -v.y)
-
-
-def vadd(a, b):
-    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
-
-
-def vsub(a, b):
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
-def vmul(a, s):
-    return (a[0] * s, a[1] * s, a[2] * s)
-
-
-def vlen(a):
-    return math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2)
-
-
-def vnorm(a):
-    l = vlen(a)
-    return (a[0] / l, a[1] / l, a[2] / l)
-
-
-def vcross(a, b):
-    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
-def roty(p, yaw):
-    c, s = math.cos(yaw), math.sin(yaw)
-    return (p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c)
-
-
-class P:
-    """One kit piece being modelled."""
-
-    def __init__(self, name, kind="prop"):
-        self.name = name
-        self.kind = kind
-        self.bm = bmesh.new()
-        self.uv = self.bm.loops.layers.uv.new("UVMap")
-        self.cell_l = self.bm.faces.layers.int.get("cell") or self.bm.faces.layers.int.new("cell")
-        self.isl_l = self.bm.faces.layers.int.get("island") or self.bm.faces.layers.int.new("island")
-        self.islands = 0
-        self.collide = []
-        self.anchors = {}
-        self.extra = {}
-
-    def new_island(self):
-        self.islands += 1
-        return self.islands
-
-    def _face(self, verts, uvs, cell, island, normal, smooth=False):
-        f = self.bm.faces.new(verts)
-        for loop, uv in zip(f.loops, uvs):
-            loop[self.uv].uv = uv
-        f[self.cell_l] = cell if isinstance(cell, int) else CELL_KEYS[cell]
-        f[self.isl_l] = island
-        f.smooth = smooth
-        f.normal_update()
-        if normal is not None and f.normal.dot(B(normal)) < 0:
-            f.normal_flip()
-        return f
-
-    # -- primitives (Godot coordinates)
-    def quad(self, p0, p1, p2, p3, cell, normal, island=None, uv0=(0.0, 0.0)):
-        """p0 top-left, p1 top-right, p2 bottom-right, p3 bottom-left, seen from the front.
-        UVs in metres: u along p0->p1, v along p0->p3."""
-        island = island or self.new_island()
-        w = vlen(vsub(p1, p0))
-        h = vlen(vsub(p3, p0))
-        vs = [self.bm.verts.new(B(p)) for p in (p0, p1, p2, p3)]
-        u, v = uv0
-        return self._face(vs, [(u, v), (u + w, v), (u + w, v + h), (u, v + h)], cell, island, normal)
-
-    def grid(self, o, ue, ve, nu, nv, cell, normal, island=None, uv0=(0.0, 0.0)):
-        """Subdivided quad from corner o along edges ue (right) and ve (down)."""
-        island = island or self.new_island()
-        lu, lv = vlen(ue), vlen(ve)
-        rows = []
-        for j in range(nv + 1):
-            row = []
-            for i in range(nu + 1):
-                row.append(self.bm.verts.new(B(vadd(o, vadd(vmul(ue, i / nu), vmul(ve, j / nv))))))
-            rows.append(row)
-        for j in range(nv):
-            for i in range(nu):
-                vs = [rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]]
-                uvs = [(uv0[0] + lu * a / nu, uv0[1] + lv * b / nv)
-                       for a, b in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))]
-                self._face(vs, uvs, cell, island, normal)
-        return island
-
-    def box(self, c, s, cell, yaw=0.0, skip=(), face_cells=None, island=None):
-        """Box at centre c, size s. Faces: top bottom front(+z) back(-z) left(-x) right(+x).
-        Every face is its own UV island unless `island` is given."""
-        hx, hy, hz = s[0] / 2, s[1] / 2, s[2] / 2
-        faces = {
-            "front": ((-hx, hy, hz), (hx, hy, hz), (hx, -hy, hz), (-hx, -hy, hz), (0, 0, 1)),
-            "back": ((hx, hy, -hz), (-hx, hy, -hz), (-hx, -hy, -hz), (hx, -hy, -hz), (0, 0, -1)),
-            "right": ((hx, hy, hz), (hx, hy, -hz), (hx, -hy, -hz), (hx, -hy, hz), (1, 0, 0)),
-            "left": ((-hx, hy, -hz), (-hx, hy, hz), (-hx, -hy, hz), (-hx, -hy, -hz), (-1, 0, 0)),
-            "top": ((-hx, hy, -hz), (hx, hy, -hz), (hx, hy, hz), (-hx, hy, hz), (0, 1, 0)),
-            "bottom": ((-hx, -hy, hz), (hx, -hy, hz), (hx, -hy, -hz), (-hx, -hy, -hz), (0, -1, 0)),
-        }
-        for key, (a, b, cc, d, n) in faces.items():
-            if key in skip:
-                continue
-            pts = [vadd(c, roty(p, yaw)) for p in (a, b, cc, d)]
-            fc = (face_cells or {}).get(key, cell)
-            self.quad(*pts, fc, roty(n, yaw), island=island)
-
-    def tube(self, a, b, r, sides, cell, caps=False, r2=None, smooth=True, island=None):
-        """Round tube (or frustum if r2 is given) from a to b. U wraps, V runs along."""
-        r2 = r if r2 is None else r2
-        axis = vsub(b, a)
-        length = vlen(axis)
-        d = vnorm(axis)
-        side = vcross(d, (0, 1, 0))
-        if vlen(side) < 0.1:
-            side = vcross(d, (1, 0, 0))
-        side = vnorm(side)
-        up = vcross(side, d)
-        island = island or self.new_island()
-        circ = math.tau * max(r, r2)
-        ring_a, ring_b, dirs = [], [], []
-        for i in range(sides):
-            t = math.tau * i / sides
-            n = vadd(vmul(side, math.cos(t)), vmul(up, math.sin(t)))
-            dirs.append(n)
-            ring_a.append(self.bm.verts.new(B(vadd(a, vmul(n, r)))))
-            ring_b.append(self.bm.verts.new(B(vadd(b, vmul(n, r2)))))
-        for i in range(sides):
-            j = (i + 1) % sides
-            u0, u1 = circ * i / sides, circ * (i + 1) / sides
-            mid = vnorm(vadd(dirs[i], dirs[j]))
-            self._face([ring_a[i], ring_a[j], ring_b[j], ring_b[i]],
-                       [(u0, 0), (u1, 0), (u1, length), (u0, length)], cell, island, mid, smooth)
-        if caps:
-            for ring, rr, n in ((ring_a, r, vmul(d, -1)), (ring_b, r2, d)):
-                cap = self.new_island()
-                uvs = [(rr + rr * math.cos(math.tau * i / sides), rr + rr * math.sin(math.tau * i / sides))
-                       for i in range(sides)]
-                f = self._face(list(ring), uvs, cell, cap, n)
-                for e in f.edges:
-                    e.smooth = False  # keep the rim crisp next to smooth sides
-
-    def ring(self, c, axis, R, r, segs, cell, spokes=0):
-        """Hand-wheel: a rim of short tubes around `axis`, plus optional spokes and hub."""
-        side = vcross(axis, (0, 1, 0))
-        if vlen(side) < 0.1:
-            side = vcross(axis, (1, 0, 0))
-        side = vnorm(side)
-        up = vnorm(vcross(axis, side))
-        pts = [vadd(c, vadd(vmul(side, R * math.cos(math.tau * i / segs)), vmul(up, R * math.sin(math.tau * i / segs))))
-               for i in range(segs)]
-        for i in range(segs):
-            self.tube(pts[i], pts[(i + 1) % segs], r, 5, cell)
-        for k in range(spokes):
-            t = math.tau * k / spokes + 0.3
-            self.tube(c, vadd(c, vadd(vmul(side, R * math.cos(t)), vmul(up, R * math.sin(t)))), r * 0.7, 4, cell)
-        if spokes:
-            self.tube(vadd(c, vmul(axis, -0.03)), vadd(c, vmul(axis, 0.03)), r * 1.8, 6, cell, caps=True)
-
-    def solid(self, c, s, rot=(0.0, 0.0, 0.0)):
-        """Collision box (Godot coords), optional rotation in degrees."""
-        self.collide.append([round(x, 4) for x in (*c, *s, *rot)])
-
-
-CELL_KEYS = {name: i for i, name in enumerate(CELL_NAMES)}
-CELL_KEYS.update({f"decal{i}": 100 + i for i in range(4)})
+def P(name, kind="prop"):
+    return _P(KIT, name, kind)
 
 
 # =========================================================================== pieces
@@ -504,7 +294,7 @@ def piece_fuse_box():
     p.box((0, y, T + 0.08), (0.46, 0.62, 0.16), "olive", skip=("back",))
     p.box((0, y, T + 0.161), (0.005, 0.56, 0.002), "rubber", skip=("back",))
     p.quad((-0.12, y + 0.2, T + 0.163), (0.12, y + 0.2, T + 0.163), (0.12, y - 0.04, T + 0.163),
-           (-0.12, y - 0.04, T + 0.163), "decal2", (0, 0, 1))
+           (-0.12, y - 0.04, T + 0.163), "decals:2", (0, 0, 1))
     p.box((0.17, y, T + 0.17), (0.03, 0.08, 0.02), "steel")
     # Conduits hug the wall (z < T + 0.06) so they pass behind any pipe run.
     p.tube((0.12, y + 0.31, T + 0.03), (0.12, H, T + 0.03), 0.02, 6, "steel")
@@ -617,9 +407,9 @@ def piece_generator():
         x = 0.38 + k * 0.08
         p.tube((x, 0.48, 0), (x + 0.02, 0.48, 0), 0.31, 10, "steel")
     p.box((0.55, 1.0, -0.2), (0.42, 0.34, 0.24), "machine", skip=("bottom",))
-    p.quad((0.4, 1.12, -0.079), (0.52, 1.12, -0.079), (0.52, 1.0, -0.079), (0.4, 1.0, -0.079), "decal0", (0, 0, 1))
-    p.quad((0.58, 1.12, -0.079), (0.7, 1.12, -0.079), (0.7, 1.0, -0.079), (0.58, 1.0, -0.079), "decal0", (0, 0, 1))
-    p.quad((-0.12, 0.72, 0.352), (0.12, 0.72, 0.352), (0.12, 0.48, 0.352), (-0.12, 0.48, 0.352), "decal1", (0, 0, 1))
+    p.quad((0.4, 1.12, -0.079), (0.52, 1.12, -0.079), (0.52, 1.0, -0.079), (0.4, 1.0, -0.079), "decals:0", (0, 0, 1))
+    p.quad((0.58, 1.12, -0.079), (0.7, 1.12, -0.079), (0.7, 1.0, -0.079), (0.58, 1.0, -0.079), "decals:0", (0, 0, 1))
+    p.quad((-0.12, 0.72, 0.352), (0.12, 0.72, 0.352), (0.12, 0.48, 0.352), (-0.12, 0.48, 0.352), "decals:1", (0, 0, 1))
     p.tube((-0.1, 0.9, -0.2), (-0.1, 1.4, -0.2), 0.06, 8, "steel")
     p.tube((-0.1, 1.4, -0.2), (-0.1, 1.55, -0.35), 0.06, 8, "steel")
     p.tube((-0.1, 1.55, -0.35), (-0.1, 3.0, -0.35), 0.06, 8, "steel")
@@ -705,10 +495,110 @@ def piece_air_filter():
            (fc[0] - 0.24, y - 0.24, fc[2]), "rubber", (0, 0, 1))
     p.ring((fc[0], y, fc[2] + 0.02), (0, 0, 1), 0.22, 0.015, 12, "steel", spokes=4)
     p.quad((0.2, y + 0.2, T + d + 0.004), (0.4, y + 0.2, T + d + 0.004), (0.4, y, T + d + 0.004),
-           (0.2, y, T + d + 0.004), "decal3", (0, 0, 1))
+           (0.2, y, T + d + 0.004), "decals:3", (0, 0, 1))
     p.box((0.3, y - 0.2, T + d + 0.03), (0.22, 0.12, 0.06), "yellow")
     p.box((0, y + h / 2 + (H - y - h / 2) / 2, T + 0.16), (0.3, H - y - h / 2, 0.3), "steel", skip=("back", "top"))
     p.solid((0, y, T + d / 2), (w, h, d))
+    return p
+
+
+# --------------------------------------------------------------------------- collapsed variants
+
+def piece_wall_cracked():
+    """Collapsed variant of a wall: the face bulges and spalls, rebar pokes out."""
+    p = P("wall_cracked", "wall")
+    nu, nv = 6, 9
+    rng = random.Random(3)
+
+    def bulge(x, y):
+        return 0.09 * math.exp(-((x - 0.35) ** 2 + (y - 2.0) ** 2) / 0.35)
+
+    rows = []
+    for j in range(nv + 1):
+        y = H - H * j / nv
+        row = []
+        for i in range(nu + 1):
+            x = -1 + 2 * i / nu
+            edge = i in (0, nu) or j in (0, nv)
+            z = T + (0.0 if edge else bulge(x, y) + rng.uniform(-0.008, 0.008))
+            row.append((x, y, z))
+        rows.append(row)
+    wall_isl, spall_isl = p.new_island(), p.new_island()
+    for j in range(nv):
+        for i in range(nu):
+            pts = [rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]]
+            vs = [p.bm.verts.new(kitlib.B(q)) for q in pts]
+            uvs = [(q[0] + 1, H - q[1]) for q in pts]
+            spalled = max(q[2] for q in pts) - T > 0.045
+            p._face(vs, uvs, "concrete" if spalled else "wall", spall_isl if spalled else wall_isl, (0, 0, 1))
+    for k in range(4):
+        a = (0.2 + k * 0.1, 1.75 + k * 0.15, T + 0.02)
+        b = (a[0] + rng.uniform(-0.1, 0.15), a[1] + rng.uniform(-0.3, 0.1), T + 0.2 + rng.uniform(0, 0.12))
+        p.tube(a, b, 0.008, 4, "steel")
+    p.solid((0, H / 2, T / 2), (2, H, T))
+    return p
+
+
+def piece_ceiling_collapsed():
+    """Collapsed variant of a ceiling: a 1 m hole into a dark cavity, rebar hanging."""
+    p = P("ceiling_collapsed", "ceiling")
+    isl = p.new_island()
+    for j in range(4):
+        for i in range(4):
+            if i in (1, 2) and j in (1, 2):
+                continue
+            x0, z0 = -1 + i * 0.5, -1 + j * 0.5
+            p.quad((x0, 0, z0), (x0 + 0.5, 0, z0), (x0 + 0.5, 0, z0 + 0.5), (x0, 0, z0 + 0.5), "ceiling", (0, -1, 0),
+                   isl, (i * 0.5, j * 0.5))
+    rim = p.new_island()
+    d, top = 0.5, 0.55
+    for (a, b, n) in (((-d, -d), (d, -d), (0, 0, 1)), ((d, -d), (d, d), (-1, 0, 0)),
+                      ((d, d), (-d, d), (0, 0, -1)), ((-d, d), (-d, -d), (1, 0, 0))):
+        p.quad((a[0], top, a[1]), (b[0], top, b[1]), (b[0], 0, b[1]), (a[0], 0, a[1]), "concrete", n, rim)
+    p.quad((-d, top, -d), (d, top, -d), (d, top, d), (-d, top, d), "rubber", (0, -1, 0))
+    rng = random.Random(8)
+    for k in range(6):
+        x = rng.uniform(-d, d)
+        z = rng.choice((-d, d))
+        if k % 2:
+            x, z = z, x
+        p.tube((x, 0.02, z), (x * 0.7, -rng.uniform(0.25, 0.6), z * 0.7), 0.008, 4, "steel")
+    return p
+
+
+# --------------------------------------------------------------------------- derelict fittings
+
+def piece_breaker_box():
+    """Power junction for a section: the yellow lever restores power (lever is separate)."""
+    p = P("breaker_box", "wall_item")
+    y = 1.45
+    p.box((0, y, T + 0.09), (0.42, 0.6, 0.18), "olive", skip=("back",))
+    p.box((0, y + 0.33, T + 0.09), (0.46, 0.06, 0.2), "hazard", skip=("back",))
+    p.quad((-0.1, y + 0.22, T + 0.181), (0.1, y + 0.22, T + 0.181), (0.1, y + 0.02, T + 0.181),
+           (-0.1, y + 0.02, T + 0.181), "decals:2", (0, 0, 1))
+    p.box((0.13, y - 0.12, T + 0.2), (0.08, 0.22, 0.04), "steel", skip=("back",))
+    p.tube((0, y + 0.36, T + 0.04), (0, H, T + 0.04), 0.03, 6, "steel")
+    p.solid((0, y, T + 0.09), (0.42, 0.6, 0.18))
+    p.anchors["lever"] = (0.13, y - 0.04, T + 0.23)
+    return p
+
+
+def piece_breaker_lever():
+    """Big T-handle on a pivot; origin at the pivot, handle up = off."""
+    p = P("breaker_lever", "dynamic")
+    p.box((0, 0.11, 0.02), (0.03, 0.22, 0.03), "steel")
+    p.tube((-0.07, 0.22, 0.02), (0.07, 0.22, 0.02), 0.02, 6, "yellow", caps=True)
+    return p
+
+
+def piece_card_reader():
+    """Keycard reader beside a locked door; the coloured lamp is added in Godot."""
+    p = P("card_reader", "wall_item")
+    y = 1.3
+    p.box((0, y, T + 0.025), (0.1, 0.17, 0.05), "steel", skip=("back",))
+    p.box((0, y - 0.02, T + 0.051), (0.07, 0.008, 0.004), "rubber", skip=("back",))
+    p.tube((0, y + 0.085, T + 0.02), (0, H, T + 0.02), 0.012, 5, "steel")
+    p.anchors["lamp"] = (0, y + 0.05, T + 0.052)
     return p
 
 
@@ -719,151 +609,14 @@ PIECES = [
     piece_fuse_box, piece_shelf, piece_bunk, piece_locker, piece_crate,
     lambda: piece_crate("crate_small", 0.5), piece_drum, piece_generator, piece_workbench,
     piece_table, piece_chair, piece_water_tank, piece_air_filter,
+    piece_wall_cracked, piece_ceiling_collapsed, piece_breaker_box, piece_breaker_lever,
+    piece_card_reader,
 ]
 
-
-# =========================================================================== finishing
-
-def atlas_uvs(p):
-    """Map every island's metre UVs into its atlas cell."""
-    bm = p.bm
-    islands = {}
-    for f in bm.faces:
-        islands.setdefault(f[p.isl_l], []).append(f)
-    rng = random.Random(p.name)
-    for isl, faces in sorted(islands.items()):
-        key = faces[0][p.cell_l]
-        if key >= 100:
-            cx, cy, _, _, _, _ = CELLS["decals"]
-            sub = key - 100
-            rect = (cx * CELL_PX + GUTTER + (sub % 2) * USE_PX / 2, cy * CELL_PX + GUTTER + (sub // 2) * USE_PX / 2, USE_PX / 2)
-            mode, size = "fill", (1.0, 1.0)
-        else:
-            name = CELL_NAMES[key]
-            cx, cy, size, mode, _, _ = CELLS[name]
-            rect = (cx * CELL_PX + GUTTER, cy * CELL_PX + GUTTER, USE_PX)
-        us = [l[p.uv].uv[0] for f in faces for l in f.loops]
-        vs = [l[p.uv].uv[1] for f in faces for l in f.loops]
-        u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
-        w, h = max(u1 - u0, 1e-6), max(v1 - v0, 1e-6)
-        if mode == "fill":
-            su, sv, ou, ov = 1.0 / w, 1.0 / h, 0.0, 0.0
-        else:
-            s = min(1.0, size[0] / w, size[1] / h)
-            su, sv = s / size[0], s / size[1]
-            ou = rng.uniform(0, 1 - w * su) if w * su < 0.999 else 0.0
-            ov = rng.uniform(0, 1 - h * sv) if h * sv < 0.999 else 0.0
-        for f in faces:
-            for l in f.loops:
-                u, v = l[p.uv].uv
-                cu = min(max((u - u0) * su + ou, 0.0), 1.0)
-                cv = min(max((v - v0) * sv + ov, 0.0), 1.0)
-                px = rect[0] + cu * rect[2]
-                py = rect[1] + cv * rect[2]
-                l[p.uv].uv = (px / ATLAS_PX, 1.0 - py / ATLAS_PX)
-
-
-def make_materials():
-    mats = []
-    for name, colour in (("kit", (0.6, 0.6, 0.6, 1)), ("kit_metal", (0.5, 0.5, 0.55, 1))):
-        m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
-        m.diffuse_color = colour
-        mats.append(m)
-    return mats
-
-
-def to_object(p, mats):
-    atlas_uvs(p)
-    for f in p.bm.faces:
-        key = f[p.cell_l]
-        metal = True if key >= 100 else CELLS[CELL_NAMES[key]][4]
-        f.material_index = 1 if metal else 0
-    me = bpy.data.meshes.new(p.name)
-    p.bm.to_mesh(me)
-    p.bm.free()
-    me.materials.append(mats[0])
-    me.materials.append(mats[1])
-    obj = bpy.data.objects.new(p.name, me)
-    bpy.context.scene.collection.objects.link(obj)
-    return obj
-
-
-def bake_ao(objs):
-    sc = bpy.context.scene
-    sc.render.engine = "CYCLES"
-    sc.cycles.device = "CPU"
-    sc.cycles.samples = 48
-    sc.render.bake.target = "VERTEX_COLORS"
-    world = sc.world or bpy.data.worlds.new("w")
-    sc.world = world
-    world.light_settings.distance = 0.45
-    for obj in objs:
-        me = obj.data
-        col = me.color_attributes.new("AO", "FLOAT_COLOR", "CORNER")
-        me.color_attributes.active_color = col
-        for o in objs:
-            o.hide_render = o is not obj
-            o.select_set(o is obj)
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.object.bake(type="AO")
-        ao_uv = me.uv_layers.new(name="AO")
-        for i, loop_col in enumerate(col.data):
-            a = loop_col.color[0]
-            ao_uv.data[i].uv = (0.4 + 0.6 * a, 0.0)
-        me.color_attributes.remove(col)
-    for o in objs:
-        o.hide_render = False
-
-
-def manifest_entry(p, obj):
-    pts = [G(v.co) for v in obj.data.vertices]
-    lo = [min(c[i] for c in pts) for i in range(3)]
-    hi = [max(c[i] for c in pts) for i in range(3)]
-    tris = sum(len(poly.vertices) - 2 for poly in obj.data.polygons)
-    return {
-        "kind": p.kind,
-        "bounds": [round(x, 4) for x in lo + [hi[i] - lo[i] for i in range(3)]],
-        "collide": p.collide,
-        "anchors": {k: [round(x, 4) for x in v] for k, v in p.anchors.items()},
-        "tris": tris,
-    }
-
-
-def build_pieces():
-    pslib.reset_scene()
-    mats = make_materials()
-    built = []
-    for fn in PIECES:
-        p = fn()
-        built.append((p.name, p.kind, p.collide, p.anchors, to_object(p, mats), p))
-    objs = [b[4] for b in built]
-    bake_ao(objs)
-    manifest = {"version": 1, "grid": 2.0, "storey": H, "half_wall": T, "pieces": {}}
-    for name, kind, collide, anchors, obj, p in built:
-        manifest["pieces"][name] = manifest_entry(p, obj)
-        print(f"  {name:14s} {manifest['pieces'][name]['tris']:4d} tris")
-    for o in bpy.context.scene.objects:
-        o.select_set(o in objs)
-    os.makedirs(OUT, exist_ok=True)
-    path = os.path.join(OUT, "bunker_kit.glb")
-    bpy.ops.export_scene.gltf(
-        filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_apply=True,
-        export_texcoords=True, export_normals=True, export_materials="EXPORT",
-        export_vertex_color="NONE", export_animations=False, export_cameras=False, export_lights=False)
-    with open(os.path.join(OUT, "bunker_kit.json"), "w") as fh:
-        json.dump(manifest, fh, indent=1)
-    print("pieces ->", path)
-
-
-def main(args):
-    if not args or "atlas" in args:
-        build_atlas()
-    if not args or "pieces" in args:
-        build_pieces()
 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
     if "--" in a:
         a = a[a.index("--") + 1:]
-    main(a)
+    KIT.main(a, PIECES)

@@ -17,22 +17,32 @@ const E := 1
 const S := 2
 const W := 3
 const SIDES: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+## Door kinds: "door" open doorway, "locked" doorway with a keycard door leaf, "blocked"
+## doorway filled with rubble, "blast" blast door, "power" blast door that needs power.
+const FRAMES := {"door": "door", "locked": "door", "blocked": "door", "blast": "blast", "power": "blast"}
 const OPENINGS := {"door": Vector2(0.7, 2.2), "blast": Vector2(0.68, 2.35)}
+const SWING_DEPTH := 1.45       # doors with leaves swing into their owner side
 const DOOR_CLEAR_DEPTH := 1.0   # keep this much floor free in front of every door...
 const DOOR_CLEAR_HEIGHT := 2.0  # ...up to head height
 const WALL_ITEM_FLUSH := 0.25   # wall fittings shallower than this don't count as blocking
 ## Long fittings that run the length of a wall high up; other fittings' conduits are
 ## modelled to pass behind them, so they aren't checked against other wall fittings.
 const RUNS := ["pipe_run", "cable_tray"]
+const WALK_STEP := 0.1
+const WALK_RADIUS := 0.3
 
 var cells := {}        # Vector2i -> {room, floor, ceil, stairs}
 var rooms := {}        # id -> {name, variant, group}
 var edges := {}        # edge key -> {type, owner: Vector2i}
-var blast_doors: Array = []   # [{xf: Transform3D, room: int, other: int, variant: String}]
+var blast_doors: Array = []   # [{xf: Transform3D, room, other, variant, type, data}]
+var doorways: Array = []      # [{xf (owner side frame), room, other, variant, type, data}] for leaves/rubble
 var _links := {}       # "a|b" -> true when two rooms share a doorway
 var _blockers := {}    # "a|b" -> [AABB] walls on their shared boundary
 var _prop_boxes := {}  # Vector2i -> [AABB]
-var placed: Array = []  # [{name, box: AABB, room, kind: "floor" | "wall"}] for validate()
+var placed: Array = []  # [{name, box: AABB, room, kind: "floor" | "wall" | "fixture"}] for validate()
+var _zones_cache: Array = []
+## Piece swaps for decay: "wall|x,y|side|storey_y" -> piece, "ceiling|x,y" -> piece.
+var wall_overrides := {}
 
 
 # --------------------------------------------------------------------------- authoring
@@ -48,10 +58,16 @@ func set_cell(c: Vector2i, room: int, floor_y: float, ceil_y: float, stairs := f
 	cells[c] = {"room": room, "floor": floor_y, "ceil": ceil_y, "stairs": stairs}
 
 
-## A doorway ("door") or a blast door ("blast") on the edge between cells a and b.
-## For a blast door, `a` owns the frame (b may be outside the layout).
-func door(a: Vector2i, b: Vector2i, type := "door") -> void:
-	edges[edge_key(a, b)] = {"type": type, "owner": a, "a": a, "b": b}
+## A door on the edge between cells a and b (see FRAMES for kinds). `a` owns it: a blast
+## frame is placed from a's side (b may be outside the layout), and door leaves swing
+## into a. `data` travels with it to whoever builds the leaf (key colour, section...).
+func door(a: Vector2i, b: Vector2i, type := "door", data := {}) -> void:
+	edges[edge_key(a, b)] = {"type": type, "owner": a, "a": a, "b": b, "data": data}
+	_zones_cache = []
+
+
+func edge_between(a: Vector2i, b: Vector2i) -> Variant:
+	return edges.get(edge_key(a, b))
 
 
 static func edge_key(a: Vector2i, b: Vector2i) -> String:
@@ -107,10 +123,32 @@ func wall_frame(c: Vector2i, side: int, y := 0.0) -> Transform3D:
 
 ## Record a placed prop for validate(): "floor" = furniture standing in the room,
 ## "wall" = a fitting on a wall. Furniture also darkens the floor around it (AO).
-func register(piece: String, box: AABB, room: int, kind: String) -> void:
-	placed.append({"piece": piece, "name": "%s in %s" % [piece, _room_name(room)], "box": box, "room": room, "kind": kind})
+func register(piece: String, box: AABB, room: int, kind: String) -> Dictionary:
+	var entry := {"piece": piece, "name": "%s in %s" % [piece, _room_name(room)], "box": box, "room": room, "kind": kind}
+	placed.append(entry)
 	if kind == "floor":
 		add_prop_box(box)
+	return entry
+
+
+## Take back a registered prop (the dressing pass undoes furniture that cut a room in two).
+func unregister(entry: Dictionary) -> void:
+	placed.erase(entry)
+	if entry.kind == "floor":
+		for c: Vector2i in _prop_boxes:
+			_prop_boxes[c].erase(entry.box)
+
+
+## True if every doorway of the room can be walked to from its first one.
+func doors_connected(room: int) -> bool:
+	var field := walk_field(room)
+	var doors: Array = field.doors
+	if doors.size() < 2:
+		return true
+	for t: Vector2 in doors.slice(1):
+		if _nearest(field, t, 0.3) < 0:
+			return false
+	return _nearest(field, doors[0], 0.3, false) >= 0
 
 
 ## Register furniture so the floor and walls around it darken (AO).
@@ -137,7 +175,8 @@ func build_shell(asm: KitAssembler) -> void:
 		var centre := cell_center(c)
 		if not cd.stairs:
 			asm.add("floor", Transform3D(Basis(), centre + Vector3(0, f, 0)), room, variant)
-		asm.add("ceiling", Transform3D(Basis(), centre + Vector3(0, h, 0)), room, variant, false)
+		var ceiling: String = wall_overrides.get("ceiling|%d,%d" % [c.x, c.y], "ceiling")
+		asm.add(ceiling, Transform3D(Basis(), centre + Vector3(0, h, 0)), room, variant, false)
 		for side in 4:
 			_build_side(asm, c, side, room, variant, f, h)
 		_pillars(asm, c, room, variant, f, h)
@@ -154,21 +193,23 @@ func _build_side(asm: KitAssembler, c: Vector2i, side: int, room: int, variant: 
 		var lo: float = f if cells[c].stairs else maxf(f, nd.floor)
 		covered.append(Vector2(lo, minf(h, nd.ceil)))
 	elif e != null:
-		if e.type == "door" and nd != null and is_equal_approx(nd.floor, f):
+		if FRAMES[e.type] == "door" and nd != null and is_equal_approx(nd.floor, f):
 			var xf := wall_frame(c, side, f)
 			asm.add("doorway", xf, room, variant)
 			_block(room, other, asm.collision_aabbs("doorway", xf))
-			_links[pair_key(room, other)] = true
+			if e.type == "door":
+				_links[pair_key(room, other)] = true   # closed or blocked doors stop light
+			if c == e.owner:
+				doorways.append({"xf": xf, "room": room, "other": other, "variant": variant, "type": e.type, "data": e.data})
 			covered.append(Vector2(f, f + STOREY))
-		elif e.type == "blast":
+		elif FRAMES[e.type] == "blast":
 			var owner: Vector2i = e.owner
 			var fy: float = cells[owner].floor
 			if c == owner:
 				var oside := SIDES.find(n - c)
 				var xf := wall_frame(c, oside, fy)
 				asm.add("blast_frame", xf, room, variant)
-				asm.add_collision("blast_leaf", xf)
-				blast_doors.append({"xf": xf, "room": room, "other": other, "variant": variant})
+				blast_doors.append({"xf": xf, "room": room, "other": other, "variant": variant, "type": e.type, "data": e.data})
 				if other >= 0:
 					_block(room, other, asm.collision_aabbs("blast_frame", xf))
 			covered.append(Vector2(fy, fy + STOREY))
@@ -176,9 +217,10 @@ func _build_side(asm: KitAssembler, c: Vector2i, side: int, room: int, variant: 
 	while y < h - 0.01:
 		if not _is_covered(covered, y):
 			var xf := wall_frame(c, side, y)
-			asm.add("wall", xf, room, variant)
+			var piece: String = wall_overrides.get("wall|%d,%d|%d|%d" % [c.x, c.y, side, int(y)], "wall")
+			asm.add(piece, xf, room, variant)
 			if other >= 0 and other != room:
-				_block(room, other, asm.collision_aabbs("wall", xf))
+				_block(room, other, asm.collision_aabbs(piece, xf))
 		y += STOREY
 
 
@@ -208,7 +250,7 @@ func _pillars(asm: KitAssembler, c: Vector2i, room: int, variant: String, f: flo
 			var y := f
 			while y < h - 0.01:
 				var p := Vector3(c.x * CELL + k[3].x, y, c.y * CELL + k[3].y)
-				asm.add("pillar", Transform3D(Basis(), p), room, variant)
+				register("pillar", asm.add("pillar", Transform3D(Basis(), p), room, variant), room, "fixture")
 				y += STOREY
 
 
@@ -217,11 +259,13 @@ func _pillars(asm: KitAssembler, c: Vector2i, room: int, variant: String, f: flo
 ## The space that must stay free in front of each door, on both sides.
 ## [{label, box: AABB (furniture), flush: AABB (wall fittings, starting WALL_ITEM_FLUSH out)}]
 func door_zones() -> Array:
+	if not _zones_cache.is_empty():
+		return _zones_cache
 	var out := []
 	for key: String in edges:
 		var e: Dictionary = edges[key]
-		var open: Vector2 = OPENINGS[e.type]
-		var label := "%s %s / %s" % ["doorway" if e.type == "door" else "blast door",
+		var open: Vector2 = OPENINGS[FRAMES[e.type]]
+		var label := "%s %s / %s" % [e.type if e.type != "door" else "doorway",
 			_room_name(room_of(e.a)), _room_name(room_of(e.b))]
 		for c: Vector2i in [e.a, e.b]:
 			if not cells.has(c):
@@ -230,12 +274,17 @@ func door_zones() -> Array:
 			var f: float = cells[e.owner].floor
 			var frame := wall_frame(c, SIDES.find(other - c), f)
 			var w := open.x + 0.1
+			var swings: bool = e.type in ["blast", "power", "locked"] and c == e.owner
+			var depth := SWING_DEPTH if swings else DOOR_CLEAR_DEPTH
 			out.append({
 				"label": label,
-				"box": frame * AABB(Vector3(-w, 0.05, HALF_WALL), Vector3(2 * w, DOOR_CLEAR_HEIGHT - 0.05, DOOR_CLEAR_DEPTH)),
+				"box": frame * AABB(Vector3(-w, 0.05, HALF_WALL), Vector3(2 * w, DOOR_CLEAR_HEIGHT - 0.05, depth)),
 				"flush": frame * AABB(Vector3(-w, 0.05, HALF_WALL + WALL_ITEM_FLUSH),
-					Vector3(2 * w, DOOR_CLEAR_HEIGHT - 0.05, DOOR_CLEAR_DEPTH - WALL_ITEM_FLUSH)),
+					Vector3(2 * w, DOOR_CLEAR_HEIGHT - 0.05, depth - WALL_ITEM_FLUSH)),
+				# The opening itself, through the wall: nothing may hang in it at all.
+				"opening": frame * AABB(Vector3(-open.x, 0.05, -HALF_WALL), Vector3(2 * open.x, open.y - 0.1, 2 * HALF_WALL + 0.3)),
 			})
+	_zones_cache = out
 	return out
 
 
@@ -246,21 +295,29 @@ func validate() -> Array[String]:
 	var zones := door_zones()
 	for i in placed.size():
 		var a: Dictionary = placed[i]
-		var box: AABB = (a.box as AABB).grow(-0.005)
+		var box: AABB = _shrink(a.box)
 		if a.kind == "floor":
 			var why := _outside_room(box, a.room)
 			if why != "":
 				problems.append("%s pokes into %s" % [a.name, why])
 		for z: Dictionary in zones:
-			if box.intersects(z.box if a.kind == "floor" else z.flush):
+			if a.kind != "fixture" and (box.intersects(z.box if a.kind == "floor" else z.flush) or box.intersects(z.opening)):
 				problems.append("%s blocks the %s" % [a.name, z.label])
 		for j in range(i + 1, placed.size()):
 			var b: Dictionary = placed[j]
 			if a.kind == "wall" and b.kind == "wall" and (a.piece in RUNS or b.piece in RUNS):
 				continue
-			if box.intersects((b.box as AABB).grow(-0.005)):
+			if a.kind == "fixture" and b.kind == "fixture":
+				continue
+			if box.intersects(_shrink(b.box)):
 				problems.append("%s overlaps %s" % [a.name, b.name])
 	return problems
+
+
+## Shrink a box a few millimetres so things that merely touch don't count as overlapping.
+static func _shrink(b: AABB) -> AABB:
+	var g := Vector3(0.005, minf(0.005, b.size.y * 0.25), 0.005)
+	return AABB(b.position + g, (b.size - g * 2.0).max(Vector3.ZERO))
 
 
 func _room_name(room: int) -> String:
@@ -293,6 +350,166 @@ func _outside_room(box: AABB, room: int) -> String:
 
 func _wall_at(c: Vector2i, side: int) -> bool:
 	return room_of(c + SIDES[side]) != room_of(c)
+
+
+## Would a prop with this world box fit here right now? Same rules as validate(), checked
+## against everything placed so far. Used by the procedural dressing pass.
+func can_place(piece: String, box: AABB, room: int, kind: String) -> bool:
+	var b := _shrink(box)
+	var solid := kind == "floor" or kind == "item"
+	if solid and _outside_room(b, room) != "":
+		return false
+	for z: Dictionary in door_zones():
+		if b.intersects(z.box if solid else z.flush) or b.intersects(z.opening):
+			return false
+	for other: Dictionary in placed:
+		if kind == "wall" and other.kind == "wall" and (piece in RUNS or other.piece in RUNS):
+			continue
+		if b.intersects(_shrink(other.box)):
+			return false
+	return true
+
+
+## Where in a room can the player stand and get to? Samples every 0.1 m; walls and
+## furniture are grown by the player's radius; flood-filled from the room's first doorway.
+## {lo: Vector2, nx, nz, free: PackedByteArray, seen: PackedByteArray, doors: [Vector2]}
+func walk_field(room: int) -> Dictionary:
+	var doors := []
+	for key: String in edges:
+		var e: Dictionary = edges[key]
+		if e.type == "blocked":
+			continue
+		for c: Vector2i in [e.a, e.b]:
+			if cells.has(c) and room_of(c) == room:
+				var other: Vector2i = e.b if c == e.a else e.a
+				var p := wall_frame(c, SIDES.find(other - c), 0.0) * Vector3(0, 0, HALF_WALL + 0.4)
+				doors.append(Vector2(p.x, p.z))
+	var obstacles := []
+	for pl: Dictionary in placed:
+		var pb: AABB = pl.box
+		if pl.room == room and pl.kind != "item" and pb.position.y < 1.2:
+			obstacles.append(Rect2(pb.position.x - WALK_RADIUS, pb.position.z - WALK_RADIUS,
+				pb.size.x + 2 * WALK_RADIUS, pb.size.z + 2 * WALK_RADIUS))
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for c: Vector2i in cells:
+		if cells[c].room == room:
+			lo = lo.min(Vector2(c.x * CELL, c.y * CELL))
+			hi = hi.max(Vector2(c.x * CELL + CELL, c.y * CELL + CELL))
+	var nx := int(round((hi.x - lo.x) / WALK_STEP))
+	var nz := int(round((hi.y - lo.y) / WALK_STEP))
+	var free := PackedByteArray()
+	free.resize(nx * nz)
+	for j in nz:
+		for i in nx:
+			var p := lo + Vector2((i + 0.5) * WALK_STEP, (j + 0.5) * WALK_STEP)
+			var ok := _open_floor(p, room, WALK_RADIUS)
+			if ok:
+				for r: Rect2 in obstacles:
+					if r.has_point(p):
+						ok = false
+						break
+			free[j * nx + i] = 1 if ok else 0
+	var seen := PackedByteArray()
+	seen.resize(nx * nz)
+	var field := {"lo": lo, "nx": nx, "nz": nz, "free": free, "seen": seen, "doors": doors}
+	if doors.is_empty():
+		return field
+	var start := _nearest(field, doors[0], 0.3, false)
+	if start < 0:
+		return field
+	var queue: Array[int] = [start]
+	seen[start] = 1
+	while not queue.is_empty():
+		var k: int = queue.pop_back()
+		var ki := k % nx
+		var kj := k / nx
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var ni := ki + d.x
+			var nj := kj + d.y
+			if ni < 0 or nj < 0 or ni >= nx or nj >= nz:
+				continue
+			var nk := nj * nx + ni
+			if free[nk] == 1 and seen[nk] == 0:
+				seen[nk] = 1
+				queue.append(nk)
+	return field
+
+
+## Index of the walk-field sample nearest `t` within `reach` (only reachable samples if
+## `reachable`), or -1.
+static func _nearest(field: Dictionary, t: Vector2, reach: float, reachable := true) -> int:
+	var nx: int = field.nx
+	var nz: int = field.nz
+	var lo: Vector2 = field.lo
+	var free: PackedByteArray = field.free
+	var seen: PackedByteArray = field.seen
+	var ci := int((t.x - lo.x) / WALK_STEP)
+	var cj := int((t.y - lo.y) / WALK_STEP)
+	var r := int(ceil(reach / WALK_STEP))
+	var best := -1
+	var best_d := INF
+	for j in range(cj - r, cj + r + 1):
+		for i in range(ci - r, ci + r + 1):
+			if i < 0 or j < 0 or i >= nx or j >= nz:
+				continue
+			var k := j * nx + i
+			if free[k] == 0 or (reachable and seen[k] == 0):
+				continue
+			var d := Vector2(i - ci, j - cj).length() * WALK_STEP
+			if d < best_d and d <= reach:
+				best_d = d
+				best = k
+	return best
+
+
+static func field_point(field: Dictionary, k: int) -> Vector2:
+	return (field.lo as Vector2) + Vector2((k % int(field.nx) + 0.5) * WALK_STEP, (k / int(field.nx) + 0.5) * WALK_STEP)
+
+
+## Can you walk between every doorway of every room and reach every point in `spots`
+## (loot, keys...) from within arm's length? Rooms with stairs are skipped.
+func walk_problems(spots := {}) -> Array[String]:
+	var problems: Array[String] = []
+	var stairs_rooms := {}
+	for c: Vector2i in cells:
+		if cells[c].stairs:
+			stairs_rooms[cells[c].room] = true
+	for room: int in rooms:
+		if stairs_rooms.has(room):
+			continue
+		var field := walk_field(room)
+		var doors: Array = field.doors
+		if doors.is_empty():
+			continue
+		if _nearest(field, doors[0], 0.3, false) < 0:
+			problems.append("%s: can't stand at its first doorway" % _room_name(room))
+			continue
+		for t: Vector2 in doors.slice(1):
+			if _nearest(field, t, 0.3) < 0:
+				problems.append("%s: can't walk between its doorways" % _room_name(room))
+		for t: Vector2 in spots.get(room, []):
+			if _nearest(field, t, 1.0) < 0:
+				problems.append("%s: can't reach (%.1f, %.1f)" % [_room_name(room), t.x, t.y])
+	return problems
+
+
+func _open_floor(p: Vector2, room: int, radius: float) -> bool:
+	var c := Vector2i(floori(p.x / CELL), floori(p.y / CELL))
+	if room_of(c) != room:
+		return false
+	var x0 := c.x * CELL
+	var z0 := c.y * CELL
+	var p3 := Vector3(p.x, 0.5, p.y)
+	if _side_blocked(c, N, p3) and p.y - (z0 + HALF_WALL) < radius:
+		return false
+	if _side_blocked(c, S, p3) and (z0 + CELL - HALF_WALL) - p.y < radius:
+		return false
+	if _side_blocked(c, W, p3) and p.x - (x0 + HALF_WALL) < radius:
+		return false
+	if _side_blocked(c, E, p3) and (x0 + CELL - HALF_WALL) - p.x < radius:
+		return false
+	return true
 
 
 # --------------------------------------------------------------------------- light bake queries
@@ -339,8 +556,8 @@ func _side_blocked(c: Vector2i, side: int, p: Vector3) -> bool:
 			return false
 		return p.y < nd.floor - 0.01 or p.y > nd.ceil + 0.01
 	var e: Variant = edges.get(edge_key(c, n))
-	if e != null:
-		var open: Vector2 = OPENINGS[e.type]
+	if e != null and e.type != "blocked":
+		var open: Vector2 = OPENINGS[FRAMES[e.type]]
 		var fy: float = cells[e.owner].floor
 		var along := p.x - (c.x * CELL + 1.0) if side == N or side == S else p.z - (c.y * CELL + 1.0)
 		if absf(along) < open.x - 0.03 and p.y >= fy - 0.01 and p.y - fy < open.y - 0.03:

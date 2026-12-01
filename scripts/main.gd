@@ -1,7 +1,8 @@
 extends Node
 ## Root scene. Renders the 3D world into a low-res SubViewport (448 lines tall, like PS2
 ## games) and upscales it to the screen through the post filter. Routes touch input to the
-## player and the world, and owns the pause menu.
+## player and the world, owns the pause menu, and swaps levels (home <-> derelict) behind a
+## fade to black.
 ##
 ## The viewport is 448 lines tall and as wide as your screen's shape needs (about 990 on a
 ## 20:9 phone), so nothing is squashed or letterboxed.
@@ -17,10 +18,12 @@ var controls: TouchControls
 var menu: PauseMenu
 var pause_button: Button
 var fps_label: Label
-var level: HomeBunker
+var level: Node3D        # HomeBunker or DerelictBunker
 var player: Player
+var fade: ColorRect
 
 var _pending_taps: Array[Vector2] = []
+var _travelling := false
 
 
 func _ready() -> void:
@@ -86,21 +89,78 @@ func _ready() -> void:
 
 	menu = PauseMenu.new()
 	menu.closed.connect(func() -> void: controls.release_all())
+	menu.explore_requested.connect(func(seed_value: int) -> void:
+		menu.close()
+		Game.set_next_seed(seed_value)
+		travel("derelict"))
 	ui.add_child(menu)
 
-	level = HomeBunker.new()
-	level.name = "HomeBunker"
-	world_vp.add_child(level)
+	var top := CanvasLayer.new()
+	top.layer = 4
+	add_child(top)
+	fade = ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(fade)
+
 	player = Player.new()
 	player.name = "Player"
 	world_vp.add_child(player)
-	player.global_position = level.spawn_position
-	player.face(level.spawn_yaw)
+	_load_level("home")
 
 	Settings.changed.connect(_apply_settings)
 	_apply_settings("")
 	get_viewport().size_changed.connect(_on_resize)
 	_on_resize()
+
+
+## Swap the level now (no fade). "home" or "derelict" (uses Game.current_seed).
+func _load_level(kind: String) -> void:
+	if level:
+		world_vp.remove_child(level)
+		level.free()
+	if kind == "home":
+		level = HomeBunker.new()
+		level.name = "HomeBunker"
+	else:
+		level = DerelictBunker.new(Game.current_seed)
+		level.name = "Derelict"
+	level.travel.connect(travel)
+	world_vp.add_child(level)
+	world_vp.move_child(level, 0)
+	player.velocity = Vector3.ZERO
+	player.speed_scale = 1.0
+	player.global_position = level.spawn_position
+	player.face(level.spawn_yaw)
+	_pending_taps.clear()
+
+
+## Leave for "home" or "derelict": fade out, build the new level, fade back in.
+func travel(destination: String) -> void:
+	if _travelling:
+		return
+	_travelling = true
+	controls.release_all()
+	var tw := create_tween()
+	tw.tween_property(fade, "color:a", 1.0, 0.45)
+	await tw.finished
+	await get_tree().process_frame
+	var brought := {}
+	if destination == "derelict":
+		Game.start_run()
+	else:
+		brought = Game.end_run()
+	_load_level(destination)
+	await get_tree().process_frame
+	tw = create_tween()
+	tw.tween_property(fade, "color:a", 0.0, 0.6)
+	_travelling = false
+	if destination == "derelict":
+		Hints.say("A derelict bunker (seed %d). Find its logbook and get out." % Game.current_seed, 4.0)
+	else:
+		var what := Items.describe(brought)
+		Hints.say("Home. You brought back: %s." % what if what != "" else "Home, empty-handed.", 4.0)
 
 
 func _on_resize() -> void:
@@ -120,7 +180,7 @@ func _process(delta: float) -> void:
 	if not get_tree().paused:
 		player.move_input = controls.move_vector
 	if fps_label.visible:
-		fps_label.text = "%d fps  ·  %d tris  ·  %d draws" % [Engine.get_frames_per_second(), level.triangle_total,
+		fps_label.text = "%d fps  ·  %d tris  ·  %d draws" % [Engine.get_frames_per_second(), int(level.get("triangle_total")),
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)]
 	var idle := (Time.get_ticks_msec() - controls.last_touch_msec) / 1000.0
 	var target_alpha := 0.55 if idle < 3.0 else 0.18
@@ -138,7 +198,7 @@ func _on_tap(pos: Vector2) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if _pending_taps.is_empty() or get_tree().paused:
+	if _pending_taps.is_empty() or get_tree().paused or _travelling:
 		return
 	var taps := _pending_taps.duplicate()
 	_pending_taps.clear()

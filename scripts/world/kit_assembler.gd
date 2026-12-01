@@ -5,8 +5,8 @@ extends RefCounted
 ## are baked into the vertices, and collision boxes come from the kit manifest.
 ## Moving parts (levers, door leaves, wheels) get their own nodes, baked the same way.
 
-var _static := {}        # "room|metal|variant" -> MeshBuilder
-var _dynamic: Array = [] # [{node: MeshInstance3D, xf: Transform3D, builders: {metal|variant: MeshBuilder}}]
+var _static := {}        # "room|kit|metal|variant" -> MeshBuilder
+var _dynamic: Array = [] # [{node: MeshInstance3D, xf: Transform3D, builders: {kit|metal|variant: MeshBuilder}}]
 var _boxes: Array = []   # [Transform3D, size: Vector3]
 var triangles := 0
 var draw_calls := 0
@@ -15,7 +15,7 @@ var draw_calls := 0
 ## Place a static piece. Returns the piece's world AABB (for AO and blockers).
 func add(piece: String, xf: Transform3D, room: int, variant := "clean", collide := true) -> AABB:
 	for surf: Dictionary in KitLibrary.surfaces(piece):
-		var key := "%d|%s|%s" % [room, surf.metal, variant]
+		var key := "%d|%s|%s|%s" % [room, surf.kit, surf.metal, variant]
 		if not _static.has(key):
 			_static[key] = MeshBuilder.new()
 		(_static[key] as MeshBuilder).append(surf.arrays, xf, room)
@@ -48,7 +48,7 @@ func add_dynamic(piece: String, world_xf: Transform3D, room: int, variant := "cl
 	mi.name = piece.to_pascal_case()
 	var builders := {}
 	for surf: Dictionary in KitLibrary.surfaces(piece):
-		var key := "%s|%s" % [surf.metal, variant]
+		var key := "%s|%s|%s" % [surf.kit, surf.metal, variant]
 		if not builders.has(key):
 			builders[key] = MeshBuilder.new()
 		(builders[key] as MeshBuilder).append(surf.arrays, Transform3D.IDENTITY, room)
@@ -63,8 +63,8 @@ func build(parent: Node3D, lamps: Array, ao: Callable, sees: Callable) -> void:
 		var parts := key.split("|")
 		mb.bake(lamps, ao, sees)
 		var mi := MeshInstance3D.new()
-		mi.name = "Room%s_%s_%s" % [parts[0], "metal" if parts[1] == "true" else "matte", parts[2]]
-		mi.mesh = mb.commit(KitLibrary.material(parts[1] == "true", parts[2]))
+		mi.name = "Room%s_%s_%s_%s" % [parts[0], parts[1], "metal" if parts[2] == "true" else "matte", parts[3]]
+		mi.mesh = mb.commit(KitLibrary.material(parts[1], parts[2] == "true", parts[3]))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(mi)
 		triangles += mb.triangle_count()
@@ -75,7 +75,7 @@ func build(parent: Node3D, lamps: Array, ao: Callable, sees: Callable) -> void:
 			var mb: MeshBuilder = d.builders[key]
 			var parts := key.split("|")
 			mb.bake(lamps, ao, sees, d.xf)
-			mb.commit(KitLibrary.material(parts[0] == "true", parts[1]), mesh)
+			mb.commit(KitLibrary.material(parts[0], parts[1] == "true", parts[2]), mesh)
 			triangles += mb.triangle_count()
 			draw_calls += 1
 		var node: MeshInstance3D = d.node

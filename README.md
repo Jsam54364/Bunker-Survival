@@ -15,7 +15,8 @@ Every push to `main` builds a debug APK with GitHub Actions.
 
 - **Move:** put your thumb down anywhere on the left half and drag. The stick is invisible, appears where you touch and stays there until you lift your thumb.
 - **Look:** swipe on the right half.
-- **Use things:** tap them. Anything painted **yellow** can be used: each room has a yellow light switch by its door.
+- **Use things:** tap them. Anything painted **yellow** can be used: light switches, blast-door wheels, door handles, breaker levers, container latches. Loose loot is picked up with a tap too.
+- **Runs:** the blast door at the top of the home stairwell leads to a derelict bunker. Find its logbook (in a strongbox in the deepest room) and leave through the door you came in by; what you carry goes into your stash at home.
 - **Pause / settings:** the faint **II** in the top-right corner, or the back button.
 
 ## The PS2 look
@@ -28,15 +29,21 @@ Every push to `main` builds a debug APK with GitHub Actions.
 
 `tools/blender/kit_bunker.py` builds the whole kit in headless Blender: 30 modular pieces on a 2 m grid with 3 m storeys (floor, ceiling, wall, doorway, blast door frame/leaf/wheel, stairs, pillar, pipes, vent, cable tray, lamps, switch, fuse box, shelf, bunk, locker, crates, drum, generator, workbench, table, chair, water tank, air filter), all within the polygon budgets, with per-piece Cycles AO.
 
-All pieces share one 1024 px atlas of sixteen 256 px cells, baked from procedural materials and reduced to 256 colours per cell. Each condition variant is a second atlas with the same layout, so a piece becomes clean or rusted by swapping the texture. Water-damaged and collapsed variants come with the decay pass in Stage 3.
+All pieces share one 1024 px atlas of sixteen 256 px cells, baked from procedural materials and reduced to 256 colours per cell. Each condition variant (clean, rusted, water-damaged) is another atlas with the same layout, so a piece changes condition by swapping the texture. Collapsed variants are geometry: cracked walls, collapsed ceilings, rubble heaps and rubble-filled doorways. A second kit (`kit_derelict.py`, its own atlas) holds the med bay and armory furniture, debris, the keycard door, loot containers and every loot item.
 
 In Godot, `GridLayout` turns a room plan into kit pieces (walls, doorways, blast doors and corner pillars are placed automatically). `KitAssembler` merges each room into a few meshes, bakes the lighting and builds collision. The home bunker (`scripts/world/home_bunker.gd`) is about 12k triangles in about 45 draw calls.
+
+## Derelict bunkers
+
+`DerelictGenerator` plans a bunker from a seed in passes, each with its own random stream: rooms of seven types (dormitory, storage, med bay, generator room, armory, flooded wing, collapsed tunnel) grown out from an entrance stairwell and joined by corridors, plus a couple of extra doors for loops. The deepest room holds the objective. Keycard doors and a power-locked blast door sit on the way to it. Each key or breaker is placed somewhere reachable before its lock, and the plan is played through to prove it can be finished. Rooms are grouped into up to 8 power sections; some start dark until their breaker is thrown. The decay pass adds clean, rusted and water-damaged rooms, cracked walls, collapsed ceilings, broken lamps, and rubble-blocked doorways (only where a loop keeps everything reachable). Rule-based dressing and per-type loot tables scaled by depth fill the rooms. Furniture that would cut a room off is taken back out.
+
+Every plan is checked: nothing overlaps or pokes into a wall, every door has a clear approach, every doorway and every item can be walked to. The smoke test runs 25 seeds, and `scenes/tests/gen_check.tscn` runs as many as you like (120/120 clean at the time of writing). The pause menu shows the current and next seed, and can jump into any seed.
 
 ## Stages
 
 1. [x] Project setup, APK workflow, PS2 render pipeline, touch controller, test room
 2. [x] Blender pipeline and first bunker kit (clean, rusted), hand-built home bunker
-3. [ ] Procedural derelict-bunker generator (dressing, decay, loot), seed in settings
+3. [x] Procedural derelict-bunker generator (dressing, decay, loot), seed in settings
 4. [ ] Diegetic UI core: hands, watch, interaction, gauges, physical gestures
 5. [ ] Survival stats and bunker machinery
 6. [ ] Backpack, workbench crafting, auto-sketched map, journal, radio
@@ -50,13 +57,16 @@ scripts/main.gd            low-res viewport, post filter, input routing, menu
 scripts/render/            global PS2 shader uniforms, material library
 scripts/player/            first-person body and flashlight
 scripts/ui/                touch controls, pause/settings menu
-scripts/world/             kit library, assembler, grid layout, light groups, home bunker,
-                           mesh builder (vertex-light bake), switch, blast-door wheel
+scripts/world/             kit library, assembler, grid layout (+ placement and walk checks),
+                           light groups, home bunker, derelict generator + builder, doors,
+                           breakers, pickups, containers, water, mesh builder (light bake)
+scripts/core/              settings, seeded RNG streams, run state (Game), item table
 scripts/core/              settings, seeded RNG streams
 shaders/                   PS2 world/metal/emissive shaders, glow, blob shadow, post filter
-tools/blender/             headless Blender asset scripts (pslib.py = shared helpers,
-                           kit_bunker.py = bunker kit, bunker_materials.py = its materials)
-assets/kit/bunker/         kit .glb, manifest .json, clean + rusted atlases (generated)
+tools/blender/             headless Blender asset scripts (pslib.py = texture helpers,
+                           kitlib.py = kit machinery, kit_bunker.py / kit_derelict.py = the
+                           two kits, *_materials.py = their procedural materials)
+assets/kit/<kit>/          kit .glb, manifest .json, clean / rusted / water atlases (generated)
 assets/textures/           shared textures (matcap)
 scenes/tests/              smoke test (CI) and visual tour (screenshots)
 ```
@@ -66,6 +76,7 @@ scenes/tests/              smoke test (CI) and visual tour (screenshots)
 ```
 pip install bpy==5.3.0 pillow numpy
 python3 tools/blender/kit_bunker.py        # atlas + pieces (or: atlas / pieces)
+python3 tools/blender/kit_derelict.py      # med bay, armory, rubble, doors, containers, loot
 python3 tools/blender/shared_textures.py   # matcap
 ```
 

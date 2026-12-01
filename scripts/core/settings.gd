@@ -9,6 +9,7 @@ const DEFAULTS := {
 	"look_sensitivity": 1.0,
 	"invert_look": false,
 	"show_fps": false,
+	"subtitles": true,         # subtitles and simple hints (pickups, locked doors...)
 }
 
 var _values: Dictionary = {}

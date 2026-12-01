@@ -12,6 +12,7 @@ var master := 1.0
 var _on: Array[bool] = []
 var _power: Array[float] = []
 var _flicker: Array[float] = []
+var _level: Array[float] = []   # brightness when fully on (emergency lighting is dimmer)
 var _seq: Array = []
 var _seq_t: Array[float] = []
 var _dip_in: Array[float] = []
@@ -29,6 +30,7 @@ func _ready() -> void:
 		_on.append(true)
 		_power.append(1.0)
 		_flicker.append(0.0)
+		_level.append(1.0)
 		_seq.append([])
 		_seq_t.append(10.0)
 		_dip_in.append(_rng.randf_range(2.0, 8.0))
@@ -43,6 +45,17 @@ func register(group: int, bulb: ShaderMaterial, halo: ShaderMaterial, glow := 1.
 ## 0 = steady, 1 = a bad fitting that dips often.
 func set_flicker(group: int, amount: float) -> void:
 	_flicker[group] = amount
+
+
+func set_level(group: int, level: float) -> void:
+	_level[group] = level
+
+
+## Switch a group on or off immediately, without the stutter (setting up a level).
+func set_state(group: int, on: bool) -> void:
+	_on[group] = on
+	_seq[group] = []
+	_seq_t[group] = 10.0
 
 
 func is_on(group: int) -> bool:
@@ -80,7 +93,7 @@ func _process(delta: float) -> void:
 				_dip_left[g] -= delta
 				p *= 0.5 - 0.3 * _flicker[g]
 			p *= 1.0 - 0.025 * (sin(_time * (31.0 + g * 3.7)) * 0.5 + 0.5)
-		_power[g] = p
+		_power[g] = p * _level[g]
 	_push()
 
 

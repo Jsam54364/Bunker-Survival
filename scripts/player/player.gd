@@ -13,6 +13,7 @@ const LOOK_RAD_PER_UNIT := 0.0045   # radians per screen unit (1280x720 canvas) 
 const PITCH_LIMIT := deg_to_rad(82.0)
 
 var move_input := Vector2.ZERO   # x = strafe right, y = forward, length <= 1
+var speed_scale := 1.0           # wading through water slows you down
 var yaw := 0.0
 var pitch := 0.0
 var flashlight_on := true
@@ -73,7 +74,7 @@ func _physics_process(delta: float) -> void:
 	rotation.y = yaw
 	var wish := global_transform.basis * Vector3(move_input.x, 0.0, -move_input.y)
 	wish.y = 0.0
-	var target := wish.limit_length(1.0) * SPEED
+	var target := wish.limit_length(1.0) * SPEED * speed_scale
 	var flat := Vector3(velocity.x, 0.0, velocity.z)
 	var rate := ACCEL if target.length() > flat.length() else DECEL
 	flat = flat.move_toward(target, rate * delta)

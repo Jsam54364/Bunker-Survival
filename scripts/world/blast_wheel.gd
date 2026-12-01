@@ -1,11 +1,12 @@
 class_name BlastWheel
 extends StaticBody3D
-## Yellow hand-wheel on a blast door. The doors are sealed for now: tapping it makes the
-## wheel budge and spring back. (Stage 4 turns it with a drag gesture and opens the door.)
+## Yellow hand-wheel on a blast door leaf. Tapping it works the door (BlastDoor.use);
+## Stage 4 replaces the tap with a turning gesture.
 
 signal tried
 
 var wheel: MeshInstance3D
+var door: BlastDoor
 var _tween: Tween
 
 
@@ -25,6 +26,23 @@ func setup(mesh_node: MeshInstance3D) -> void:
 
 
 func interact(_by: Node) -> void:
+	tried.emit()
+	if door:
+		door.use()
+	else:
+		budge()
+
+
+## Turn the wheel `turns` times round.
+func spin(turns: float) -> void:
+	if _tween:
+		_tween.kill()
+	_tween = create_tween()
+	_tween.tween_property(wheel, "rotation:z", wheel.rotation.z + TAU * turns, 0.5).set_trans(Tween.TRANS_QUAD)
+
+
+## It moves a little and springs back: stuck, sealed or unpowered.
+func budge() -> void:
 	if _tween:
 		_tween.kill()
 	wheel.rotation.z = 0.0
@@ -32,4 +50,3 @@ func interact(_by: Node) -> void:
 	_tween.tween_property(wheel, "rotation:z", 0.22, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	_tween.tween_property(wheel, "rotation:z", -0.04, 0.16).set_trans(Tween.TRANS_BACK)
 	_tween.tween_property(wheel, "rotation:z", 0.0, 0.1)
-	tried.emit()

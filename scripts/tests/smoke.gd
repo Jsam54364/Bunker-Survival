@@ -45,14 +45,37 @@ func _run() -> void:
 
 	# The kit: every piece loaded with its baked AO channel, both condition atlases.
 	var names := KitLibrary.names()
-	check(names.size() >= 28, "kit has %d pieces" % names.size())
+	check(names.size() >= 60, "kits have %d pieces" % names.size())
 	var missing_ao := 0
 	for n: String in names:
 		for surf: Dictionary in KitLibrary.surfaces(n):
 			if surf.arrays[Mesh.ARRAY_TEX_UV2] == null:
 				missing_ao += 1
 	check(missing_ao == 0, "every kit surface carries baked AO")
-	check(KitLibrary.ATLASES.has("clean") and KitLibrary.ATLASES.has("rusted"), "clean and rusted atlases")
+	var atlases := 0
+	for kit: String in KitLibrary.KITS:
+		for v: String in KitLibrary.VARIANTS:
+			if KitLibrary.atlas(kit, v) != null:
+				atlases += 1
+	check(atlases == 6, "clean, rusted and water-damaged atlases for both kits (%d)" % atlases)
+
+	# The derelict generator: many seeds, every one solvable and clean.
+	var gen_bad := 0
+	var t_gen := Time.get_ticks_msec()
+	for i in 25:
+		var g := DerelictGenerator.new().generate(500 + i * 7919)
+		if not g.problems.is_empty():
+			gen_bad += 1
+			print("      ", g.summary())
+			for prob in g.problems.slice(0, 5):
+				print("        ", prob)
+	check(gen_bad == 0, "25 derelict seeds: solvable, walkable, nothing overlapping or blocking (%d bad, %d ms each)" % [
+		gen_bad, (Time.get_ticks_msec() - t_gen) / 25])
+	var g1 := DerelictGenerator.new().generate(4242)
+	var g2 := DerelictGenerator.new().generate(4242)
+	check(g1.summary() == g2.summary() and g1.placements.size() == g2.placements.size() and g1.loot.size() == g2.loot.size(),
+		"the same seed builds the same derelict")
+	check(DerelictGenerator.new().generate(4243).summary() != g1.summary(), "a different seed builds a different one")
 
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
@@ -119,6 +142,13 @@ func _run() -> void:
 	p.face(0.0, -0.42)
 	await _frames(3)
 	check(main.pick(vp_center) is BlastWheel, "the blast door's yellow wheel can be tapped")
+	var inner: BlastDoor = null
+	for bd: BlastDoor in home.doors:
+		if bd.mode == "open":
+			inner = bd
+	main.pick(vp_center).interact(p)
+	await _seconds(2.0)
+	check(inner != null and inner.is_open and absf(inner.leaf_pivot.rotation.y) > 1.4, "the wheel opens the airlock's blast door")
 
 	# The real touch path, as the phone sends it.
 	check(Engine.max_fps == 60 and Engine.physics_ticks_per_second == 60, "runs at 60 fps with 60 physics ticks")
@@ -158,6 +188,8 @@ func _run() -> void:
 	_touch(2, vis * 0.5, false)
 	await _frames(3)
 
+	await _derelict(main)
+
 	main.menu.open()
 	check(get_tree().paused, "the menu pauses the game")
 	main.menu.close()
@@ -186,3 +218,69 @@ func _drag(index: int, pos: Vector2, rel: Vector2) -> void:
 	e.relative = rel
 	e.screen_relative = rel
 	get_viewport().push_input(e, true)
+
+
+func _derelict(main: Node) -> void:
+	Game.set_next_seed(4242)
+	main.travel("derelict")
+	await _seconds(2.5)
+	var d = main.level
+	check(d is DerelictBunker and Game.location == "derelict" and Game.current_seed == 4242, "the exit takes you to a derelict (seed 4242)")
+	if not d is DerelictBunker:
+		return
+	var p: Player = main.player
+	await _frames(10)
+	check(p.is_on_floor() and p.global_position.y > 2.9, "you arrive on the entrance landing")
+	check(d.triangle_total < 90000, "derelict triangles: %d, draw calls: %d, built in %d ms" % [d.triangle_total, d.draw_calls, d.build_msec])
+	# Down the stairs.
+	main.controls.move_vector = Vector2(0, 1)
+	await _seconds(2.4)
+	main.controls.move_vector = Vector2.ZERO
+	await _frames(6)
+	check(p.global_position.y < 0.3 and p.is_on_floor(), "and can walk down into it (%s)" % str(p.global_position.snapped(Vector3.ONE * 0.01)))
+	# Loot, containers, breakers, doors.
+	var before := Game.carried.size()
+	var plain: Array = d.pickups.filter(func(x: Pickup) -> bool: return not Items.DB[x.item_id].has("key"))
+	if not plain.is_empty():
+		var pk: Pickup = plain[0]
+		var id := pk.item_id
+		pk.interact(p)
+		check(Game.carried.get(id, 0) >= 1, "picking up %s" % Items.display_name(id))
+	var box: LootContainer = null
+	for b: LootContainer in d.boxes:
+		if not b.contents.is_empty():
+			box = b
+	if box:
+		var first: String = box.contents.keys()[0]
+		var had: int = Game.carried.get(first, 0)
+		box.interact(p)
+		check(box.opened and Game.carried.get(first, 0) > had, "opening a container takes what's inside")
+	var locked: SwingDoor = null
+	var power: BlastDoor = null
+	for door in d.doors:
+		if door is SwingDoor:
+			locked = door
+		elif door is BlastDoor and door.mode == "power":
+			power = door
+	if locked:
+		Game.keys.clear()
+		locked.interact(p)
+		check(not locked.is_open, "a keycard door stays shut without its card")
+		Game.add_item("keycard_" + locked.color)
+		locked.interact(p)
+		check(locked.is_open, "and opens with it")
+	if power:
+		power.use()
+		check(not power.is_open, "a powered blast door won't open without power")
+		for b: Breaker in d.breaker_nodes:
+			if b.group == power.group:
+				b.interact(p)
+		await _seconds(0.7)
+		power.use()
+		check(power.is_open, "throwing its section's breaker lets it open")
+	# Home again.
+	Game.objective_done = true
+	d.exit_door.use()
+	await _seconds(2.5)
+	check(main.level is HomeBunker and Game.location == "home", "the derelict's exit takes you home")
+	check(Game.stash.size() > 0, "and what you carried goes into the stash (%s)" % Items.describe(Game.stash))

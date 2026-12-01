@@ -14,6 +14,8 @@ extends Node3D
 ## Each room is one light group with a yellow switch by its door. Machinery rooms and the
 ## stairwell use the rusted variant of the kit; living rooms are kept clean.
 
+signal travel(destination: String)
+
 enum Room { COMMON, DORM, GENERATOR, WORKSHOP, UTILITY, AIRLOCK, STAIRWELL }
 
 const FOG_COLOR := Color(0.03, 0.034, 0.038)
@@ -29,6 +31,7 @@ var triangle_total := 0
 var draw_calls := 0
 var switches := {}       # light group -> LightSwitch
 var wheels: Array = []   # BlastWheel
+var doors: Array = []    # BlastDoor: [0] airlock <-> stairwell, [1] the exit on the landing
 var lights: LightGroups
 var layout: GridLayout
 
@@ -262,28 +265,22 @@ func _utility() -> void:
 func _airlock() -> void:
 	var r := Room.AIRLOCK
 	# Doors at both ends: the airlock keeps its floor clear, fittings only.
-	_wall_item("vent", Vector2i(2, 0), W, -0.45)
 	_wall_lamp(Vector2i(2, 0), E, -0.3)
 	_switch(Vector2i(2, 0), E, 0.7)
 
 
+## The inner door opens and shuts with its wheel (Stage 4 makes that a turning gesture);
+## the one on the landing leads outside: for now, straight into a derelict.
 func _blast_doors() -> void:
 	for d: Dictionary in layout.blast_doors:
-		var xf: Transform3D = d.xf
-		var leaf := _asm.add_dynamic("blast_leaf", xf, d.room, d.variant)
-		leaf.transform = xf
-		add_child(leaf)
-		var front := KitLibrary.anchor("blast_leaf", "wheel_front")
-		var sides := [Transform3D(Basis(), front)]
-		if d.other >= 0:
-			sides.append(Transform3D(Basis(Vector3.UP, PI), Vector3(front.x, front.y, -front.z)))
-		for local: Transform3D in sides:
-			var wxf := xf * local
-			var wheel := BlastWheel.new()
-			wheel.transform = wxf
-			wheel.setup(_asm.add_dynamic("blast_wheel", wxf, d.room, d.variant))
-			add_child(wheel)
-			wheels.append(wheel)
+		var door := BlastDoor.new()
+		add_child(door)
+		door.setup(_asm, d.xf, d.room, d.variant, d.other)
+		if d.other < 0:
+			door.mode = "exit"
+			door.exit_requested.connect(func() -> void: travel.emit("derelict"))
+		doors.append(door)
+		wheels.append_array(door.wheels)
 
 
 func _environment() -> void:

@@ -20,6 +20,8 @@ config/quit_on_go_back=false
 
 Settings="*res://scripts/core/settings.gd"
 Rng="*res://scripts/core/rng.gd"
+Game="*res://scripts/core/game.gd"
+Hints="*res://scripts/ui/hints.gd"
 
 [display]
 

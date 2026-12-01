@@ -91,6 +91,24 @@ func box(center: Vector3, size: Vector3, uv_rect := Rect2(0, 0, 1, 1), room := 0
 		_tri(b, d, c)
 
 
+## Flat rectangle facing up, subdivided every `cell` metres (water surfaces).
+func flat_grid(rect: Rect2, y: float, uv_rect: Rect2, room := 0, cell := 0.5) -> void:
+	var nu := maxi(1, ceili(rect.size.x / cell))
+	var nv := maxi(1, ceili(rect.size.y / cell))
+	var base := verts.size()
+	for j in nv + 1:
+		for i in nu + 1:
+			var f := Vector2(float(i) / nu, float(j) / nv)
+			_add(Vector3(rect.position.x + rect.size.x * f.x, y, rect.position.y + rect.size.y * f.y), Vector3.UP,
+				uv_rect.position + uv_rect.size * f, room)
+	for j in nv:
+		for i in nu:
+			var a := base + j * (nu + 1) + i
+			var c := a + nu + 1
+			_tri(a, c, a + 1)
+			_tri(a + 1, c, c + 1)
+
+
 ## Bake lamps and AO into the vertex colours.
 ## lamps: [{pos: Vector3, color: Color, energy, range, group: int, room: int}]
 ## ao: func(pos, normal, room) -> 0..1, room-level occlusion (walls, floor, furniture).
@@ -100,7 +118,7 @@ func box(center: Vector3, size: Vector3, uv_rect := Rect2(0, 0, 1, 1), room := 0
 func bake(lamps: Array, ao: Callable, sees: Callable, xf := Transform3D.IDENTITY) -> void:
 	var group_light: Array[Color] = []
 	group_light.resize(MAX_GROUPS)
-	var vis_cache := {}
+	var per_room := {}   # room -> [[lamp, occluders]] for lamps that can reach it at all
 	for i in verts.size():
 		var p := xf * verts[i]
 		var n := (xf.basis * normals[i]).normalized()
@@ -108,20 +126,21 @@ func bake(lamps: Array, ao: Callable, sees: Callable, xf := Transform3D.IDENTITY
 		for g in MAX_GROUPS:
 			group_light[g] = Color(0, 0, 0)
 		var from := p + n * 0.03
-		for lamp: Dictionary in lamps:
+		if not per_room.has(room):
+			var list := []
+			for lamp: Dictionary in lamps:
+				var occ: Variant = sees.call(lamp.room, room)
+				if occ != null:
+					list.append([lamp, occ])
+			per_room[room] = list
+		for entry: Array in per_room[room]:
+			var lamp: Dictionary = entry[0]
+			var occluders: Array = entry[1]
 			var lpos: Vector3 = lamp.pos
 			var lrange: float = lamp.range
 			var to_l := lpos - p
 			var d2 := to_l.length_squared()
 			if d2 >= lrange * lrange:
-				continue
-			var lroom: int = lamp.room
-			var key := lroom * 1000 + room
-			var occluders = vis_cache.get(key, false)
-			if occluders is bool:
-				occluders = sees.call(lroom, room)
-				vis_cache[key] = occluders
-			if occluders == null:
 				continue
 			var d := sqrt(d2)
 			var energy: float = lamp.energy
