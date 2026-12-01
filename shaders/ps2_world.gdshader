@@ -15,7 +15,7 @@ varying float v_fog;
 void vertex() {
 	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	v_baked = ps2_baked(COLOR);
+	v_baked = ps2_baked(COLOR, UV2);
 	v_flash = ps2_flash_vertex(v_wpos, wn);
 	v_fog = ps2_fog(-(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z);
 }

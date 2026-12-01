@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bnu1lq134jif6"
-path="res://.godot/imported/wall_paint.png-1d06c0a392aa528e0d4bd62864739fd9.ctex"
+uid="uid://bdk0c36i7yy6w"
+path="res://.godot/imported/kit_bunker_clean.png-a4e77713e9cbe36e4f223db10df7cd4b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures/wall_paint.png"
-dest_files=["res://.godot/imported/wall_paint.png-1d06c0a392aa528e0d4bd62864739fd9.ctex"]
+source_file="res://assets/kit/bunker/kit_bunker_clean.png"
+dest_files=["res://.godot/imported/kit_bunker_clean.png-a4e77713e9cbe36e4f223db10df7cd4b.ctex"]
 
 [params]
 

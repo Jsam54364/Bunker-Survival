@@ -250,15 +250,15 @@ class NB:
 
 # --------------------------------------------------------------------------- baking
 
-def bake_texture(name, build, size=256, supersample=2, colors=256, dither=2.0, samples=6):
-    """Build a procedural material with `build(nb) -> colour socket`, bake it, save PNG.
+def bake_array(build, size=256, supersample=2, samples=6):
+    """Bake `build(nb) -> colour socket` to a float sRGB array (size, size, 3).
 
     Bakes at size*supersample and box-filters down, which keeps fine noise from aliasing.
     """
     sc = reset_scene(samples)
     bpy.ops.mesh.primitive_plane_add(size=1.0)
     obj = bpy.context.active_object
-    mat = bpy.data.materials.new(name)
+    mat = bpy.data.materials.new("bake")
     if not mat.node_tree:
         mat.use_nodes = True
     obj.data.materials.append(mat)
@@ -266,7 +266,7 @@ def bake_texture(name, build, size=256, supersample=2, colors=256, dither=2.0, s
     nb.emit(build(nb))
 
     big = size * supersample
-    img = bpy.data.images.new(name + "_bake", big, big, alpha=False)
+    img = bpy.data.images.new("bake_target", big, big, alpha=False)
     tex = nb.new("ShaderNodeTexImage")
     tex.image = img
     nb.nt.nodes.active = tex
@@ -278,7 +278,36 @@ def bake_texture(name, build, size=256, supersample=2, colors=256, dither=2.0, s
     px = np.array(img.pixels[:], dtype=np.float32).reshape(big, big, 4)[::-1, :, :3]
     small = Image.fromarray((np.clip(px, 0, 1) * 255 + 0.5).astype(np.uint8), "RGB")
     small = small.resize((size, size), Image.Resampling.BOX)
-    return finish(name, np.asarray(small, dtype=np.float32) / 255.0, colors, dither)
+    return np.asarray(small, dtype=np.float32) / 255.0
+
+
+def bake_texture(name, build, size=256, supersample=2, colors=256, dither=2.0, samples=6):
+    """Bake a procedural material and save it as assets/textures/<name>.png."""
+    return finish(name, bake_array(build, size, supersample, samples), colors, dither)
+
+
+def reduce(rgb, colors=256, dither=2.0):
+    """Float sRGB (H, W, 3) -> uint8 with at most `colors` colours and light ordered dither."""
+    h, w = rgb.shape[:2]
+    b = np.tile(bayer4(), (h // 4 + 1, w // 4 + 1))[:h, :w, None]
+    img8 = np.clip(rgb * 255.0 + b * dither, 0, 255).astype(np.uint8)
+    pil = Image.fromarray(img8, "RGB")
+    pil = pil.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    return np.asarray(pil.convert("RGB"))
+
+
+def pad(img8, gutter, wrap_x=True, wrap_y=True):
+    """Add a gutter around a texture: wrapped along axes that tile, clamped otherwise.
+    Stops neighbouring atlas cells bleeding in at lower mip levels."""
+    g = gutter
+    img8 = np.pad(img8, ((0, 0), (g, g), (0, 0)), mode="wrap" if wrap_x else "edge")
+    return np.pad(img8, ((g, g), (0, 0), (0, 0)), mode="wrap" if wrap_y else "edge")
+
+
+def save_rgb(path, img8):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    Image.fromarray(img8, "RGB").save(path, optimize=True)
+    return path
 
 
 def bayer4():

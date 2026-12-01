@@ -1,0 +1,293 @@
+class_name HomeBunker
+extends Node3D
+## The home bunker, laid out by hand from the kit.
+##
+##   z\x  -1   0  |  1   2   3  |  4   5
+##   -3              L                      L  landing (3 m up), sealed exit blast door north
+##   -2              S                      S  stairwell, the flight rises north
+##   -1              S
+##    0              A                      A  airlock; blast door north to the stairwell
+##    1   G   G   |  C   C   C  |  D   D    C  common room, G generator room, D dormitory
+##    2   G   G   |  C   C   C  |  D   D
+##    3              K   K   U   U          K  workshop / storage, U utility (water, air)
+##
+## Each room is one light group with a yellow switch by its door. Machinery rooms and the
+## stairwell use the rusted variant of the kit; living rooms are kept clean.
+
+enum Room { COMMON, DORM, GENERATOR, WORKSHOP, UTILITY, AIRLOCK, STAIRWELL }
+
+const FOG_COLOR := Color(0.03, 0.034, 0.038)
+const LAMP_LIGHT := Color(1.0, 0.8, 0.56)
+const N := GridLayout.N
+const E := GridLayout.E
+const S := GridLayout.S
+const W := GridLayout.W
+
+var spawn_position := Vector3(6.5, 0.05, 5.3)
+var spawn_yaw := 0.43
+var triangle_total := 0
+var draw_calls := 0
+var switches := {}       # light group -> LightSwitch
+var wheels: Array = []   # BlastWheel
+var lights: LightGroups
+var layout: GridLayout
+
+var _asm: KitAssembler
+var _lamps: Array = []
+
+
+var build_msec := 0
+
+
+func _ready() -> void:
+	var t0 := Time.get_ticks_msec()
+	PS2.set_fog(FOG_COLOR, 5.0, 22.0)
+	PS2.set_ambient(Color(0.15, 0.155, 0.16))
+	_environment()
+	lights = LightGroups.new()
+	lights.name = "Lights"
+	add_child(lights)
+	_asm = KitAssembler.new()
+	layout = GridLayout.new()
+	_plan()
+	layout.build_shell(_asm)
+	_stairwell()
+	_common()
+	_dorm()
+	_generator()
+	_workshop()
+	_utility()
+	_airlock()
+	_blast_doors()
+	_asm.build(self, _lamps, layout.ao, layout.sees)
+	triangle_total += _asm.triangles
+	draw_calls += _asm.draw_calls
+	lights.set_flicker(Room.GENERATOR, 0.6)
+	lights.set_flicker(Room.UTILITY, 0.35)
+	lights.set_flicker(Room.STAIRWELL, 0.3)
+	build_msec = Time.get_ticks_msec() - t0
+	print("Home bunker: %d tris, %d draw calls, built in %d ms" % [triangle_total, draw_calls, build_msec])
+
+
+func _plan() -> void:
+	layout.add_room(Room.COMMON, "Common room", _rect(1, 1, 3, 2))
+	layout.add_room(Room.DORM, "Dormitory", _rect(4, 1, 5, 2))
+	layout.add_room(Room.GENERATOR, "Generator room", _rect(-1, 1, 0, 2), "rusted")
+	layout.add_room(Room.WORKSHOP, "Workshop", _rect(1, 3, 2, 3))
+	layout.add_room(Room.UTILITY, "Utility room", _rect(3, 3, 4, 3), "rusted")
+	layout.add_room(Room.AIRLOCK, "Airlock", [Vector2i(2, 0)])
+	layout.add_room(Room.STAIRWELL, "Stairwell", [], "rusted")
+	layout.set_cell(Vector2i(2, -1), Room.STAIRWELL, 0.0, 6.0, true)
+	layout.set_cell(Vector2i(2, -2), Room.STAIRWELL, 0.0, 6.0, true)
+	layout.set_cell(Vector2i(2, -3), Room.STAIRWELL, 3.0, 6.0)
+	layout.door(Vector2i(2, 1), Vector2i(2, 0))
+	layout.door(Vector2i(2, 0), Vector2i(2, -1), "blast")
+	layout.door(Vector2i(2, -3), Vector2i(2, -4), "blast")
+	layout.door(Vector2i(3, 1), Vector2i(4, 1))
+	layout.door(Vector2i(1, 2), Vector2i(0, 2))
+	layout.door(Vector2i(2, 2), Vector2i(2, 3))
+	layout.door(Vector2i(3, 2), Vector2i(3, 3))
+
+
+static func _rect(x0: int, z0: int, x1: int, z1: int) -> Array:
+	var out := []
+	for x in range(x0, x1 + 1):
+		for z in range(z0, z1 + 1):
+			out.append(Vector2i(x, z))
+	return out
+
+
+# --------------------------------------------------------------------------- placement helpers
+
+func _variant(room: int) -> String:
+	return layout.variant_of(room)
+
+
+## Something fixed to a wall (pipes, vents, fuse box...): modelled on the wall frame.
+func _wall_item(piece: String, c: Vector2i, side: int, along := 0.0, room := -1, y := -1.0) -> Transform3D:
+	room = layout.room_of(c) if room < 0 else room
+	var fy := layout.floor_of(c) if y < 0.0 else y
+	var xf := layout.wall_frame(c, side, fy) * Transform3D(Basis(), Vector3(along, 0, 0))
+	_asm.add(piece, xf, room, _variant(room), true)
+	return xf
+
+
+## Furniture standing with its back against a wall.
+func _against(piece: String, c: Vector2i, side: int, along: float, depth: float, turn := 0.0) -> void:
+	var room := layout.room_of(c)
+	var xf := layout.wall_frame(c, side, layout.floor_of(c)) * Transform3D(
+		Basis(Vector3.UP, turn), Vector3(along, 0, GridLayout.HALF_WALL + depth * 0.5 + 0.01))
+	layout.add_prop_box(_asm.add(piece, xf, room, _variant(room)))
+
+
+## Furniture anywhere on the floor.
+func _floor_item(piece: String, room: int, pos: Vector3, yaw_deg := 0.0) -> void:
+	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(yaw_deg)), pos)
+	layout.add_prop_box(_asm.add(piece, xf, room, _variant(room)))
+
+
+func _ceiling_lamp(room: int, x: float, z: float) -> void:
+	var c := Vector2i(floori(x / 2.0), floori(z / 2.0))
+	var xf := Transform3D(Basis(), Vector3(x, layout.ceil_of(c), z))
+	_asm.add("lamp_ceiling", xf, room, _variant(room), false)
+	_add_lamp(room, xf * KitLibrary.anchor("lamp_ceiling", "bulb"), 2.3, 9.5, 0.055, 1.3)
+
+
+func _wall_lamp(c: Vector2i, side: int, along := 0.0, y := -1.0) -> void:
+	var room := layout.room_of(c)
+	var xf := _wall_item("lamp_wall", c, side, along, room, y)
+	_add_lamp(room, xf * KitLibrary.anchor("lamp_wall", "bulb"), 1.5, 6.5, 0.04, 0.9)
+
+
+func _add_lamp(room: int, pos: Vector3, energy: float, reach: float, bulb_r: float, glow: float) -> void:
+	var group := layout.group_of(room)
+	_lamps.append({"pos": pos, "color": LAMP_LIGHT, "energy": energy, "range": reach, "group": group, "room": room})
+	var bulb := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = bulb_r
+	sphere.height = bulb_r * 2.4
+	sphere.radial_segments = 8
+	sphere.rings = 4
+	bulb.mesh = sphere
+	var bulb_mat := MaterialLib.emissive(Color(1.0, 0.9, 0.7))
+	bulb.material_override = bulb_mat
+	bulb.position = pos
+	add_child(bulb)
+	var halo := MeshInstance3D.new()
+	halo.mesh = QuadMesh.new()
+	var halo_mat := MaterialLib.halo(Color(1.0, 0.78, 0.5), 1.0)
+	halo.material_override = halo_mat
+	halo.position = pos
+	halo.scale = Vector3.ONE * glow
+	add_child(halo)
+	lights.register(group, bulb_mat, halo_mat)
+	triangle_total += 34
+	draw_calls += 2
+
+
+func _switch(c: Vector2i, side: int, along: float) -> void:
+	var room := layout.room_of(c)
+	var xf := _wall_item("switch_plate", c, side, along, room)
+	var sw := LightSwitch.new()
+	sw.name = "Switch_%s" % layout.rooms[room].name.to_pascal_case()
+	sw.setup(_asm, xf, room, _variant(room), layout.group_of(room))
+	add_child(sw)
+	switches[sw.group] = sw
+	sw.toggled.connect(func(on: bool) -> void: lights.set_on(sw.group, on))
+
+
+# --------------------------------------------------------------------------- rooms
+
+func _stairwell() -> void:
+	var r := Room.STAIRWELL
+	_asm.add("stairs", Transform3D(Basis(), Vector3(5, 0, -2)), r, _variant(r))
+	_wall_lamp(Vector2i(2, -1), W, 0.3, 0.0)
+	_wall_lamp(Vector2i(2, -2), E, 0.0, 3.0)
+	_wall_lamp(Vector2i(2, -3), W, 0.0, 3.0)
+	_wall_item("pipe_run", Vector2i(2, -1), E, 0.0, r, 3.0)
+	_wall_item("pipe_run", Vector2i(2, -2), W, 0.0, r, 3.0)
+
+
+func _common() -> void:
+	var r := Room.COMMON
+	_floor_item("table", r, Vector3(4.6, 0, 4.4))
+	_floor_item("chair", r, Vector3(3.95, 0, 4.4), 90)
+	_floor_item("chair", r, Vector3(5.25, 0, 4.45), -95)
+	_floor_item("chair", r, Vector3(4.55, 0, 3.75), 8)
+	_against("shelf", Vector2i(1, 1), N, -0.1, 0.45)
+	_against("shelf", Vector2i(3, 1), N, 0.15, 0.45)
+	_floor_item("crate", r, Vector3(2.6, 0, 5.4), 12)
+	_floor_item("crate_small", r, Vector3(2.62, 0.8, 5.38), -18)
+	_floor_item("crate_small", r, Vector3(3.4, 0, 5.55), 30)
+	for x in [1, 2, 3]:
+		_wall_item("pipe_run", Vector2i(x, 1), N)
+	_wall_item("vent", Vector2i(1, 1), W)
+	for x in [3.0, 5.0, 7.0]:
+		_asm.add("cable_tray", Transform3D(Basis(), Vector3(x, 3.0, 5.35)), r, _variant(r), false)
+	_ceiling_lamp(r, 3.6, 4.0)
+	_ceiling_lamp(r, 6.4, 4.0)
+	_switch(Vector2i(1, 1), N, 0.75)
+
+
+func _dorm() -> void:
+	var r := Room.DORM
+	_against("bunk", Vector2i(5, 1), E, 0.0, 0.95, PI / 2)
+	_against("bunk", Vector2i(5, 2), E, 0.0, 0.95, PI / 2)
+	_against("locker", Vector2i(4, 1), N, 0.05, 0.5)
+	_against("locker", Vector2i(4, 1), N, 0.58, 0.5)
+	_floor_item("crate_small", r, Vector3(9.1, 0, 5.4), 20)
+	_wall_item("vent", Vector2i(4, 2), S)
+	_ceiling_lamp(r, 10.0, 4.0)
+	_switch(Vector2i(4, 1), N, -0.7)
+
+
+func _generator() -> void:
+	var r := Room.GENERATOR
+	_floor_item("generator", r, Vector3(0.0, 0, 4.2))
+	_floor_item("drum", r, Vector3(-1.35, 0, 2.62))
+	_floor_item("drum", r, Vector3(-0.72, 0, 2.58), 30)
+	_floor_item("drum", r, Vector3(1.35, 0, 5.4), 70)
+	_wall_item("fuse_box", Vector2i(-1, 1), N)
+	_wall_item("pipe_run", Vector2i(-1, 1), N)
+	_wall_item("pipe_run", Vector2i(0, 1), N)
+	_wall_item("pipe_drop", Vector2i(-1, 2), W)
+	_ceiling_lamp(r, 0.9, 2.9)
+	_switch(Vector2i(0, 1), E, 0.7)
+
+
+func _workshop() -> void:
+	var r := Room.WORKSHOP
+	_against("workbench", Vector2i(1, 3), S, 0.0, 0.8)
+	_against("shelf", Vector2i(1, 3), W, 0.0, 0.45)
+	_against("shelf", Vector2i(2, 3), S, 0.4, 0.45)
+	_floor_item("crate_small", r, Vector3(5.55, 0, 7.5), -12)
+	_ceiling_lamp(r, 4.0, 7.0)
+	_switch(Vector2i(1, 3), N, 0.75)
+
+
+func _utility() -> void:
+	var r := Room.UTILITY
+	_floor_item("water_tank", r, Vector3(9.3, 0, 7.1))
+	_wall_item("air_filter", Vector2i(3, 3), S)
+	_wall_item("pipe_drop", Vector2i(4, 3), N, -0.35)
+	_wall_item("vent", Vector2i(3, 3), W)
+	_ceiling_lamp(r, 7.6, 7.0)
+	_switch(Vector2i(4, 3), N, -0.8)
+
+
+func _airlock() -> void:
+	var r := Room.AIRLOCK
+	_against("locker", Vector2i(2, 0), W, -0.45, 0.5)
+	_wall_item("vent", Vector2i(2, 0), W, -0.45)
+	_wall_lamp(Vector2i(2, 0), E, -0.3)
+	_switch(Vector2i(2, 0), E, 0.7)
+
+
+func _blast_doors() -> void:
+	for d: Dictionary in layout.blast_doors:
+		var xf: Transform3D = d.xf
+		var leaf := _asm.add_dynamic("blast_leaf", xf, d.room, d.variant)
+		leaf.transform = xf
+		add_child(leaf)
+		var front := KitLibrary.anchor("blast_leaf", "wheel_front")
+		var sides := [Transform3D(Basis(), front)]
+		if d.other >= 0:
+			sides.append(Transform3D(Basis(Vector3.UP, PI), Vector3(front.x, front.y, -front.z)))
+		for local: Transform3D in sides:
+			var wxf := xf * local
+			var wheel := BlastWheel.new()
+			wheel.transform = wxf
+			wheel.setup(_asm.add_dynamic("blast_wheel", wxf, d.room, d.variant))
+			add_child(wheel)
+			wheels.append(wheel)
+
+
+func _environment() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = FOG_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)

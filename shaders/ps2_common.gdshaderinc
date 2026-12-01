@@ -1,8 +1,12 @@
 // Shared PS2-style lighting for every world material.
 //
 // Light comes from three places:
-//   1. Baked vertex colour: rgb = lamp light at half scale (0.5 means 1.0, the PS2's 2x
-//      overbright), a = ambient occlusion. Lamps are baked when a level is built.
+//   1. Baked lamp light, baked when a level is built. Vertex colour rgb = light from the
+//      vertex's main light group at half scale (0.5 means 1.0, the PS2's 2x overbright),
+//      a = ambient occlusion. UV2.x = that group's id; UV2.y = a second group's id plus
+//      its light in the fraction (half scale, warm lamp tint). Each of 8 groups has its
+//      own power, so a room's lights can switch off while light spilling through a door
+//      from the next room stays on.
 //   2. g_ambient: a little light everywhere, scaled by AO.
 //   3. The player's flashlight, the only dynamic light: distance and N.L per vertex,
 //      cone shape per pixel so the beam edge stays round on big polygons.
@@ -11,14 +15,28 @@
 global uniform vec3 g_fog_color;
 global uniform vec2 g_fog_range;     // start, end (metres)
 global uniform vec3 g_ambient;
-global uniform float g_lamp_power;   // 0..1, scales baked lamp light (switches, flicker)
+global uniform float g_lamp_power;   // master power for all lamps (the generator)
+global uniform vec4 g_group_power_a; // light groups 0-3: 0..1 (switches, flicker)
+global uniform vec4 g_group_power_b; // light groups 4-7
+global uniform vec3 g_lamp_tint;     // colour of second-group (spill) light
 global uniform vec3 g_flash_pos;
 global uniform vec3 g_flash_dir;
 global uniform vec4 g_flash_cone;    // cos(outer), cos(inner), range, intensity (0 = off)
 global uniform vec3 g_flash_color;
 
-vec3 ps2_baked(vec4 vcol) {
-	return (g_ambient + vcol.rgb * 2.0 * g_lamp_power) * vcol.a;
+float ps2_group_power(float id) {
+	float k = floor(id + 0.5);
+	vec4 v = k < 3.5 ? g_group_power_a : g_group_power_b;
+	float j = k < 3.5 ? k : k - 4.0;
+	vec4 pick = vec4(1.0) - step(vec4(0.5), abs(vec4(j) - vec4(0.0, 1.0, 2.0, 3.0)));
+	return dot(v, pick);
+}
+
+vec3 ps2_baked(vec4 vcol, vec2 uv2) {
+	float id_b = floor(uv2.y);
+	vec3 lamps = vcol.rgb * (2.0 * ps2_group_power(uv2.x))
+		+ g_lamp_tint * (fract(uv2.y) * 2.0 * ps2_group_power(id_b));
+	return (g_ambient + lamps * g_lamp_power) * vcol.a;
 }
 
 float ps2_flash_vertex(vec3 wpos, vec3 wn) {

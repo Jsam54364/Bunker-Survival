@@ -68,6 +68,18 @@ g_lamp_power={
 "type": "float",
 "value": 1.0
 }
+g_group_power_a={
+"type": "vec4",
+"value": Vector4(1, 1, 1, 1)
+}
+g_group_power_b={
+"type": "vec4",
+"value": Vector4(1, 1, 1, 1)
+}
+g_lamp_tint={
+"type": "vec3",
+"value": Vector3(1, 0.8, 0.56)
+}
 g_flash_pos={
 "type": "vec3",
 "value": Vector3(0, 0, 0)

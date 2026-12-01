@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://de83kbvcb7oh1"
-path="res://.godot/imported/pipe_steel.png-36e9b35e71aeac2be869cf9e39702331.ctex"
+uid="uid://bqa5hgr5rqgq8"
+path="res://.godot/imported/kit_bunker_rusted.png-71068967f3db79b18ed72fe9802bb400.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures/pipe_steel.png"
-dest_files=["res://.godot/imported/pipe_steel.png-36e9b35e71aeac2be869cf9e39702331.ctex"]
+source_file="res://assets/kit/bunker/kit_bunker_rusted.png"
+dest_files=["res://.godot/imported/kit_bunker_rusted.png-71068967f3db79b18ed72fe9802bb400.ctex"]
 
 [params]
 

@@ -13,21 +13,29 @@ Every push to `main` builds a debug APK with GitHub Actions.
 
 ## Controls
 
-- **Move:** put your thumb down anywhere on the left half and drag. The stick is invisible and appears where you touch. It follows your thumb if you drag past its edge.
+- **Move:** put your thumb down anywhere on the left half and drag. The stick is invisible, appears where you touch and stays there until you lift your thumb.
 - **Look:** swipe on the right half.
-- **Use things:** tap them. Anything painted **yellow** can be used.
+- **Use things:** tap them. Anything painted **yellow** can be used: each room has a yellow light switch by its door.
 - **Pause / settings:** the faint **II** in the top-right corner, or the back button.
 
 ## The PS2 look
 
 - The 3D scene renders into a viewport 448 lines tall (as wide as your screen's shape needs) and is upscaled with bilinear filtering. **TV filter** in settings adds a soft composite blur and scanlines.
 - Textures are 128-256 px, baked from procedural Blender materials, reduced to about 256 colours with light ordered dithering, bilinear-filtered and mipmapped.
-- Lighting is per vertex: lamps and ambient occlusion are baked into vertex colours when a level is built. The flashlight is the only dynamic light and is computed in the shaders. Fog is per vertex in the shader. There are no normal maps: metal uses a sphere-mapped matcap, bright lights get glow sprites and objects get blob shadows.
+- Lighting is per vertex: lamps and ambient occlusion are baked into vertex colours when a level is built, in 8 switchable light groups (one per room in the home bunker). The flashlight is the only dynamic light and is computed in the shaders. Fog is per vertex in the shader. There are no normal maps: metal uses a sphere-mapped matcap, bright lights get glow sprites and objects get blob shadows.
+
+## The bunker kit
+
+`tools/blender/kit_bunker.py` builds the whole kit in headless Blender: 30 modular pieces on a 2 m grid with 3 m storeys (floor, ceiling, wall, doorway, blast door frame/leaf/wheel, stairs, pillar, pipes, vent, cable tray, lamps, switch, fuse box, shelf, bunk, locker, crates, drum, generator, workbench, table, chair, water tank, air filter), all within the polygon budgets, with per-piece Cycles AO.
+
+All pieces share one 1024 px atlas of sixteen 256 px cells, baked from procedural materials and reduced to 256 colours per cell. Each condition variant is a second atlas with the same layout, so a piece becomes clean or rusted by swapping the texture. Water-damaged and collapsed variants come with the decay pass in Stage 3.
+
+In Godot, `GridLayout` turns a room plan into kit pieces (walls, doorways, blast doors and corner pillars are placed automatically). `KitAssembler` merges each room into a few meshes, bakes the lighting and builds collision. The home bunker (`scripts/world/home_bunker.gd`) is about 12k triangles in about 45 draw calls.
 
 ## Stages
 
 1. [x] Project setup, APK workflow, PS2 render pipeline, touch controller, test room
-2. [ ] Blender pipeline and first bunker kit (clean, rusted), hand-built home bunker
+2. [x] Blender pipeline and first bunker kit (clean, rusted), hand-built home bunker
 3. [ ] Procedural derelict-bunker generator (dressing, decay, loot), seed in settings
 4. [ ] Diegetic UI core: hands, watch, interaction, gauges, physical gestures
 5. [ ] Survival stats and bunker machinery
@@ -42,11 +50,14 @@ scripts/main.gd            low-res viewport, post filter, input routing, menu
 scripts/render/            global PS2 shader uniforms, material library
 scripts/player/            first-person body and flashlight
 scripts/ui/                touch controls, pause/settings menu
-scripts/world/             mesh builder with vertex-light bake, test room, switch
+scripts/world/             kit library, assembler, grid layout, light groups, home bunker,
+                           mesh builder (vertex-light bake), switch, blast-door wheel
 scripts/core/              settings, seeded RNG streams
 shaders/                   PS2 world/metal/emissive shaders, glow, blob shadow, post filter
-tools/blender/             headless Blender asset scripts (pslib.py = shared helpers)
-assets/textures/           baked textures (generated, committed)
+tools/blender/             headless Blender asset scripts (pslib.py = shared helpers,
+                           kit_bunker.py = bunker kit, bunker_materials.py = its materials)
+assets/kit/bunker/         kit .glb, manifest .json, clean + rusted atlases (generated)
+assets/textures/           shared textures (matcap)
 scenes/tests/              smoke test (CI) and visual tour (screenshots)
 ```
 
@@ -54,7 +65,8 @@ scenes/tests/              smoke test (CI) and visual tour (screenshots)
 
 ```
 pip install bpy==5.3.0 pillow numpy
-python3 tools/blender/stage1_textures.py
+python3 tools/blender/kit_bunker.py        # atlas + pieces (or: atlas / pieces)
+python3 tools/blender/shared_textures.py   # matcap
 ```
 
 ## Tests (dev)

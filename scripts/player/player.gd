@@ -4,7 +4,7 @@ extends CharacterBody3D
 ## Godot light: its position and aim go into global shader uniforms every frame and the
 ## PS2 shaders light the world with it.
 
-const SPEED := 2.3            # m/s at full stick: a careful walk
+const SPEED := 2.8            # m/s at full stick: a brisk, careful walk
 const ACCEL := 9.0
 const DECEL := 14.0
 const GRAVITY := 9.8

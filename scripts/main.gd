@@ -17,7 +17,7 @@ var controls: TouchControls
 var menu: PauseMenu
 var pause_button: Button
 var fps_label: Label
-var level: TestRoom
+var level: HomeBunker
 var player: Player
 
 var _pending_taps: Array[Vector2] = []
@@ -88,8 +88,8 @@ func _ready() -> void:
 	menu.closed.connect(func() -> void: controls.release_all())
 	ui.add_child(menu)
 
-	level = TestRoom.new()
-	level.name = "TestRoom"
+	level = HomeBunker.new()
+	level.name = "HomeBunker"
 	world_vp.add_child(level)
 	player = Player.new()
 	player.name = "Player"
@@ -120,7 +120,8 @@ func _process(delta: float) -> void:
 	if not get_tree().paused:
 		player.move_input = controls.move_vector
 	if fps_label.visible:
-		fps_label.text = "%d fps  ·  %d tris" % [Engine.get_frames_per_second(), level.triangle_total]
+		fps_label.text = "%d fps  ·  %d tris  ·  %d draws" % [Engine.get_frames_per_second(), level.triangle_total,
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)]
 	var idle := (Time.get_ticks_msec() - controls.last_touch_msec) / 1000.0
 	var target_alpha := 0.55 if idle < 3.0 else 0.18
 	pause_button.modulate.a = move_toward(pause_button.modulate.a, target_alpha, delta * 1.5)

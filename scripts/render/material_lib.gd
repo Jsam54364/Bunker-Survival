@@ -1,6 +1,6 @@
 class_name MaterialLib
-## Turns a texture name (assets/textures/<name>.png) into a shared PS2-style material.
-## Names listed in SHINE get the metal shader with a matcap reflection of that strength.
+## Shared PS2-style shaders and the small special materials: self-lit bulbs, glow sprites
+## and blob shadows. Kit materials (atlas + world/metal shader) live in KitLibrary.
 
 const WORLD_SHADER := preload("res://shaders/ps2_world.gdshader")
 const METAL_SHADER := preload("res://shaders/ps2_metal.gdshader")
@@ -8,33 +8,6 @@ const EMISSIVE_SHADER := preload("res://shaders/ps2_emissive.gdshader")
 const HALO_SHADER := preload("res://shaders/halo.gdshader")
 const BLOB_SHADER := preload("res://shaders/blob_shadow.gdshader")
 const MATCAP := preload("res://assets/textures/matcap_steel.png")
-
-const SHINE := {
-	"metal_olive": 0.32,
-	"pipe_steel": 0.55,
-	"door_blast": 0.3,
-	"paint_yellow": 0.22,
-}
-
-static var _cache: Dictionary = {}
-
-
-static func get_material(tex_name: String, tint := Color.WHITE) -> ShaderMaterial:
-	var key := "%s|%s" % [tex_name, tint.to_html()]
-	if _cache.has(key):
-		return _cache[key]
-	var m := ShaderMaterial.new()
-	if SHINE.has(tex_name):
-		m.shader = METAL_SHADER
-		m.set_shader_parameter(&"matcap_tex", MATCAP)
-		m.set_shader_parameter(&"shine", SHINE[tex_name])
-	else:
-		m.shader = WORLD_SHADER
-	m.set_shader_parameter(&"albedo_tex", load("res://assets/textures/%s.png" % tex_name))
-	m.set_shader_parameter(&"tint", tint)
-	_cache[key] = m
-	return m
-
 
 static func emissive(color: Color, power := 1.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()

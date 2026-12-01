@@ -1,8 +1,9 @@
 class_name TouchControls
 extends Control
 ## Invisible touch controls.
-## Left half: a floating move stick that appears where your thumb lands (only a faint ring
-## while held). Right half: swipe to look; a short tap is a tap on the world.
+## Left half: a move stick that appears where your thumb lands and stays there until you
+## lift it (only a faint ring while held). Right half: swipe to look; a short tap is a tap
+## on the world.
 
 signal look(delta: Vector2)
 signal tap(pos: Vector2)
@@ -66,10 +67,7 @@ func _drag(e: InputEventScreenDrag) -> void:
 	last_touch_msec = Time.get_ticks_msec()
 	if e.index == _move_index:
 		_move_pos = e.position
-		var off := _move_pos - _move_origin
-		if off.length() > STICK_RADIUS:
-			_move_origin = _move_pos - off.normalized() * STICK_RADIUS  # the stick follows your thumb
-			off = _move_pos - _move_origin
+		var off := (_move_pos - _move_origin).limit_length(STICK_RADIUS)  # stick stays put
 		var v := off / STICK_RADIUS
 		var l := v.length()
 		v = Vector2.ZERO if l < DEAD_ZONE else v.normalized() * ((l - DEAD_ZONE) / (1.0 - DEAD_ZONE))
@@ -100,4 +98,5 @@ func _draw() -> void:
 		return
 	var c := Color(0.85, 0.82, 0.74, 0.16 * _ring_alpha)
 	draw_arc(_move_origin, STICK_RADIUS, 0.0, TAU, 48, c, 2.0, true)
-	draw_circle(_move_pos if _move_index != -1 else _move_origin, 18.0, Color(c, 0.12 * _ring_alpha))
+	var knob := _move_origin + (_move_pos - _move_origin).limit_length(STICK_RADIUS)
+	draw_circle(knob if _move_index != -1 else _move_origin, 18.0, Color(c, 0.12 * _ring_alpha))
