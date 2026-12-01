@@ -10,7 +10,7 @@ config/description="A lonely first-person survival game in a sealed fallout bunk
 config/version="0.1.0"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-run/max_fps=30
+run/max_fps=60
 boot_splash/bg_color=Color(0, 0, 0, 1)
 boot_splash/show_image=false
 config/icon="res://icon.svg"
@@ -37,7 +37,7 @@ pointing/emulate_mouse_from_touch=true
 [physics]
 
 3d/physics_engine="Jolt Physics"
-common/physics_ticks_per_second=30
+common/physics_ticks_per_second=60
 common/max_physics_steps_per_frame=4
 
 [rendering]

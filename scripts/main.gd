@@ -42,7 +42,7 @@ func _ready() -> void:
 	add_child(base)
 	screen = TextureRect.new()
 	screen.name = "Screen"
-	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	screen.stretch_mode = TextureRect.STRETCH_SCALE
 	screen.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR

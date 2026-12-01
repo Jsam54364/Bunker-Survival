@@ -24,7 +24,7 @@ var _ring_alpha := 0.0
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
@@ -41,12 +41,14 @@ func _touch(e: InputEventScreenTouch) -> void:
 		for b in blockers:
 			if b.is_visible_in_tree() and b.get_global_rect().has_point(e.position):
 				return
-		if e.position.x < size.x * 0.5 and _move_index == -1:
+		# Split on the screen itself, not this control's size (which can lag behind).
+		var half := get_viewport().get_visible_rect().size.x * 0.5
+		if e.position.x < half and _move_index == -1:
 			_move_index = e.index
 			_move_origin = e.position
 			_move_pos = e.position
 			move_vector = Vector2.ZERO
-		elif e.position.x >= size.x * 0.5 or _move_index != -1:
+		else:
 			_looks[e.index] = {"start": e.position, "msec": Time.get_ticks_msec(), "travel": 0.0}
 	else:
 		if e.index == _move_index:

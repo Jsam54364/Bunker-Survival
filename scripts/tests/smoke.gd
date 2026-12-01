@@ -45,7 +45,7 @@ func _run() -> void:
 
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
-	await _frames(6)
+	await _frames(12)
 	check(main.world_vp.size.y == 448, "world renders 448 lines tall (%s)" % str(main.world_vp.size))
 	var tris: int = main.level.triangle_total
 	check(tris > 1000 and tris < 20000, "test room triangle count %d" % tris)
@@ -86,6 +86,42 @@ func _run() -> void:
 	await _frames(3)
 	check(main.pick(vp_center) == null, "things out of reach can't be tapped")
 
+	# The real touch path, as the phone sends it.
+	check(Engine.max_fps == 60 and Engine.physics_ticks_per_second == 60, "runs at 60 fps with 60 physics ticks")
+	var vis: Vector2 = main.get_viewport().get_visible_rect().size
+	p.global_position = Vector3(0, 0.05, 2.6)
+	p.face(0.0)
+	await _frames(3)
+	var thumb := Vector2(vis.x * 0.2, vis.y * 0.7)
+	_touch(0, thumb, true)
+	_drag(0, thumb + Vector2(0, -120), Vector2(0, -120))
+	await _frames(2)
+	check(main.controls.move_vector.y > 0.9, "dragging up on the left half pushes the stick forward %s" % str(main.controls.move_vector))
+	var z_before := p.global_position.z
+	await _seconds(0.8)
+	check(p.global_position.z < z_before - 0.8, "and the player walks forward (%.2f m)" % (z_before - p.global_position.z))
+	var look_from := Vector2(vis.x * 0.75, vis.y * 0.5)
+	var yaw_before := p.yaw
+	_touch(1, look_from, true)
+	_drag(1, look_from + Vector2(160, 0), Vector2(160, 0))
+	_touch(1, look_from + Vector2(160, 0), false)
+	check(p.yaw < yaw_before - 0.3, "swiping on the right half turns while walking")
+	_touch(0, thumb + Vector2(0, -120), false)
+	await _frames(2)
+	check(main.controls.move_vector == Vector2.ZERO, "lifting the thumb stops")
+
+	p.global_position = Vector3(-1.15, 0.05, -2.9)
+	p.face(0.0, -0.3)
+	await _frames(3)
+	var was_on: bool = main.level.lamp_on
+	_touch(2, vis * 0.5, true)
+	_touch(2, vis * 0.5, false)
+	await _frames(3)
+	check(main.level.lamp_on != was_on, "a quick tap on the switch flips it")
+	_touch(2, vis * 0.5, true)
+	_touch(2, vis * 0.5, false)
+	await _frames(3)
+
 	main.menu.open()
 	check(get_tree().paused, "the menu pauses the game")
 	main.menu.close()
@@ -97,3 +133,20 @@ func _run() -> void:
 	Settings.set_value("tv_filter", true)
 	check(main.post.get_shader_parameter("composite") == 1.0, "and on")
 	Settings.set_value("tv_filter", tv)
+
+
+func _touch(index: int, pos: Vector2, pressed: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = index
+	e.position = pos
+	e.pressed = pressed
+	get_viewport().push_input(e, true)
+
+
+func _drag(index: int, pos: Vector2, rel: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = index
+	e.position = pos
+	e.relative = rel
+	e.screen_relative = rel
+	get_viewport().push_input(e, true)
