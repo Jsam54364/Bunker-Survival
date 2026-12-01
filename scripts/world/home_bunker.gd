@@ -108,7 +108,8 @@ func _wall_item(piece: String, c: Vector2i, side: int, along := 0.0, room := -1,
 	room = layout.room_of(c) if room < 0 else room
 	var fy := layout.floor_of(c) if y < 0.0 else y
 	var xf := layout.wall_frame(c, side, fy) * Transform3D(Basis(), Vector3(along, 0, 0))
-	_asm.add(piece, xf, room, _variant(room), true)
+	var box := _asm.add(piece, xf, room, _variant(room), true)
+	layout.register(piece, box, room, "wall")
 	return xf
 
 
@@ -117,13 +118,13 @@ func _against(piece: String, c: Vector2i, side: int, along: float, depth: float,
 	var room := layout.room_of(c)
 	var xf := layout.wall_frame(c, side, layout.floor_of(c)) * Transform3D(
 		Basis(Vector3.UP, turn), Vector3(along, 0, GridLayout.HALF_WALL + depth * 0.5 + 0.01))
-	layout.add_prop_box(_asm.add(piece, xf, room, _variant(room)))
+	layout.register(piece, _asm.add(piece, xf, room, _variant(room)), room, "floor")
 
 
 ## Furniture anywhere on the floor.
 func _floor_item(piece: String, room: int, pos: Vector3, yaw_deg := 0.0) -> void:
 	var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(yaw_deg)), pos)
-	layout.add_prop_box(_asm.add(piece, xf, room, _variant(room)))
+	layout.register(piece, _asm.add(piece, xf, room, _variant(room)), room, "floor")
 
 
 func _ceiling_lamp(room: int, x: float, z: float) -> void:
@@ -190,15 +191,16 @@ func _stairwell() -> void:
 
 func _common() -> void:
 	var r := Room.COMMON
-	_floor_item("table", r, Vector3(4.6, 0, 4.4))
-	_floor_item("chair", r, Vector3(3.95, 0, 4.4), 90)
-	_floor_item("chair", r, Vector3(5.25, 0, 4.45), -95)
-	_floor_item("chair", r, Vector3(4.55, 0, 3.75), 8)
+	# Five doors open off this room; everything keeps a metre clear in front of them.
+	_floor_item("table", r, Vector3(4.6, 0, 4.2))
+	_floor_item("chair", r, Vector3(3.75, 0, 4.2), 90)
+	_floor_item("chair", r, Vector3(5.45, 0, 4.25), -90)
+	_floor_item("chair", r, Vector3(4.6, 0, 3.45))
 	_against("shelf", Vector2i(1, 1), N, -0.1, 0.45)
-	_against("shelf", Vector2i(3, 1), N, 0.15, 0.45)
-	_floor_item("crate", r, Vector3(2.6, 0, 5.4), 12)
-	_floor_item("crate_small", r, Vector3(2.62, 0.8, 5.38), -18)
-	_floor_item("crate_small", r, Vector3(3.4, 0, 5.55), 30)
+	_against("shelf", Vector2i(3, 1), N, -0.65, 0.45)
+	_floor_item("crate", r, Vector3(3.7, 0, 5.4))
+	_floor_item("crate_small", r, Vector3(3.7, 0.8, 5.42), 8)
+	_floor_item("crate_small", r, Vector3(7.55, 0, 4.3), -6)
 	for x in [1, 2, 3]:
 		_wall_item("pipe_run", Vector2i(x, 1), N)
 	_wall_item("vent", Vector2i(1, 1), W)
@@ -211,11 +213,13 @@ func _common() -> void:
 
 func _dorm() -> void:
 	var r := Room.DORM
-	_against("bunk", Vector2i(5, 1), E, 0.0, 0.95, PI / 2)
-	_against("bunk", Vector2i(5, 2), E, 0.0, 0.95, PI / 2)
-	_against("locker", Vector2i(4, 1), N, 0.05, 0.5)
-	_against("locker", Vector2i(4, 1), N, 0.58, 0.5)
-	_floor_item("crate_small", r, Vector3(9.1, 0, 5.4), 20)
+	# A bunk is 2 m long and a wall between corners is 3.7 m: one on the east wall, one
+	# on the south wall, lockers clear of the door.
+	_against("bunk", Vector2i(5, 1), E, 0.2, 0.95, -PI / 2)
+	_against("bunk", Vector2i(4, 2), S, -0.3, 0.95, -PI / 2)
+	_against("locker", Vector2i(4, 1), N, 0.45, 0.5)
+	_against("locker", Vector2i(4, 1), N, 0.97, 0.5)
+	_floor_item("crate_small", r, Vector3(11.5, 0, 5.45), 4)
 	_wall_item("vent", Vector2i(4, 2), S)
 	_ceiling_lamp(r, 10.0, 4.0)
 	_switch(Vector2i(4, 1), N, -0.7)
@@ -223,10 +227,10 @@ func _dorm() -> void:
 
 func _generator() -> void:
 	var r := Room.GENERATOR
-	_floor_item("generator", r, Vector3(0.0, 0, 4.2))
-	_floor_item("drum", r, Vector3(-1.35, 0, 2.62))
-	_floor_item("drum", r, Vector3(-0.72, 0, 2.58), 30)
-	_floor_item("drum", r, Vector3(1.35, 0, 5.4), 70)
+	_floor_item("generator", r, Vector3(-0.2, 0, 4.0))
+	_floor_item("drum", r, Vector3(-1.4, 0, 2.62))
+	_floor_item("drum", r, Vector3(-0.75, 0, 2.62))
+	_floor_item("drum", r, Vector3(-1.4, 0, 5.5))
 	_wall_item("fuse_box", Vector2i(-1, 1), N)
 	_wall_item("pipe_run", Vector2i(-1, 1), N)
 	_wall_item("pipe_run", Vector2i(0, 1), N)
@@ -237,8 +241,8 @@ func _generator() -> void:
 
 func _workshop() -> void:
 	var r := Room.WORKSHOP
-	_against("workbench", Vector2i(1, 3), S, 0.0, 0.8)
-	_against("shelf", Vector2i(1, 3), W, 0.0, 0.45)
+	_against("workbench", Vector2i(1, 3), S, -0.15, 0.8)
+	_against("shelf", Vector2i(1, 3), N, -0.3, 0.45)
 	_against("shelf", Vector2i(2, 3), S, 0.4, 0.45)
 	_floor_item("crate_small", r, Vector3(5.55, 0, 7.5), -12)
 	_ceiling_lamp(r, 4.0, 7.0)
@@ -247,7 +251,7 @@ func _workshop() -> void:
 
 func _utility() -> void:
 	var r := Room.UTILITY
-	_floor_item("water_tank", r, Vector3(9.3, 0, 7.1))
+	_floor_item("water_tank", r, Vector3(9.3, 0, 7.1), -90)
 	_wall_item("air_filter", Vector2i(3, 3), S)
 	_wall_item("pipe_drop", Vector2i(4, 3), N, -0.35)
 	_wall_item("vent", Vector2i(3, 3), W)
@@ -257,7 +261,7 @@ func _utility() -> void:
 
 func _airlock() -> void:
 	var r := Room.AIRLOCK
-	_against("locker", Vector2i(2, 0), W, -0.45, 0.5)
+	# Doors at both ends: the airlock keeps its floor clear, fittings only.
 	_wall_item("vent", Vector2i(2, 0), W, -0.45)
 	_wall_lamp(Vector2i(2, 0), E, -0.3)
 	_switch(Vector2i(2, 0), E, 0.7)

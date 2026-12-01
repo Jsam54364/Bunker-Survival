@@ -17,7 +17,13 @@ const E := 1
 const S := 2
 const W := 3
 const SIDES: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
-const OPENINGS := {"door": Vector2(0.7, 2.2), "blast": Vector2(0.85, 2.35)}
+const OPENINGS := {"door": Vector2(0.7, 2.2), "blast": Vector2(0.68, 2.35)}
+const DOOR_CLEAR_DEPTH := 1.0   # keep this much floor free in front of every door...
+const DOOR_CLEAR_HEIGHT := 2.0  # ...up to head height
+const WALL_ITEM_FLUSH := 0.25   # wall fittings shallower than this don't count as blocking
+## Long fittings that run the length of a wall high up; other fittings' conduits are
+## modelled to pass behind them, so they aren't checked against other wall fittings.
+const RUNS := ["pipe_run", "cable_tray"]
 
 var cells := {}        # Vector2i -> {room, floor, ceil, stairs}
 var rooms := {}        # id -> {name, variant, group}
@@ -26,6 +32,7 @@ var blast_doors: Array = []   # [{xf: Transform3D, room: int, other: int, varian
 var _links := {}       # "a|b" -> true when two rooms share a doorway
 var _blockers := {}    # "a|b" -> [AABB] walls on their shared boundary
 var _prop_boxes := {}  # Vector2i -> [AABB]
+var placed: Array = []  # [{name, box: AABB, room, kind: "floor" | "wall"}] for validate()
 
 
 # --------------------------------------------------------------------------- authoring
@@ -44,7 +51,7 @@ func set_cell(c: Vector2i, room: int, floor_y: float, ceil_y: float, stairs := f
 ## A doorway ("door") or a blast door ("blast") on the edge between cells a and b.
 ## For a blast door, `a` owns the frame (b may be outside the layout).
 func door(a: Vector2i, b: Vector2i, type := "door") -> void:
-	edges[edge_key(a, b)] = {"type": type, "owner": a}
+	edges[edge_key(a, b)] = {"type": type, "owner": a, "a": a, "b": b}
 
 
 static func edge_key(a: Vector2i, b: Vector2i) -> String:
@@ -96,6 +103,14 @@ func wall_frame(c: Vector2i, side: int, y := 0.0) -> Transform3D:
 			return Transform3D(Basis(Vector3.UP, PI), Vector3(x0 + 1, y, z0 + 2))
 		_:
 			return Transform3D(Basis(Vector3.UP, PI / 2), Vector3(x0, y, z0 + 1))
+
+
+## Record a placed prop for validate(): "floor" = furniture standing in the room,
+## "wall" = a fitting on a wall. Furniture also darkens the floor around it (AO).
+func register(piece: String, box: AABB, room: int, kind: String) -> void:
+	placed.append({"piece": piece, "name": "%s in %s" % [piece, _room_name(room)], "box": box, "room": room, "kind": kind})
+	if kind == "floor":
+		add_prop_box(box)
 
 
 ## Register furniture so the floor and walls around it darken (AO).
@@ -195,6 +210,89 @@ func _pillars(asm: KitAssembler, c: Vector2i, room: int, variant: String, f: flo
 				var p := Vector3(c.x * CELL + k[3].x, y, c.y * CELL + k[3].y)
 				asm.add("pillar", Transform3D(Basis(), p), room, variant)
 				y += STOREY
+
+
+# --------------------------------------------------------------------------- validation
+
+## The space that must stay free in front of each door, on both sides.
+## [{label, box: AABB (furniture), flush: AABB (wall fittings, starting WALL_ITEM_FLUSH out)}]
+func door_zones() -> Array:
+	var out := []
+	for key: String in edges:
+		var e: Dictionary = edges[key]
+		var open: Vector2 = OPENINGS[e.type]
+		var label := "%s %s / %s" % ["doorway" if e.type == "door" else "blast door",
+			_room_name(room_of(e.a)), _room_name(room_of(e.b))]
+		for c: Vector2i in [e.a, e.b]:
+			if not cells.has(c):
+				continue
+			var other: Vector2i = e.b if c == e.a else e.a
+			var f: float = cells[e.owner].floor
+			var frame := wall_frame(c, SIDES.find(other - c), f)
+			var w := open.x + 0.1
+			out.append({
+				"label": label,
+				"box": frame * AABB(Vector3(-w, 0.05, HALF_WALL), Vector3(2 * w, DOOR_CLEAR_HEIGHT - 0.05, DOOR_CLEAR_DEPTH)),
+				"flush": frame * AABB(Vector3(-w, 0.05, HALF_WALL + WALL_ITEM_FLUSH),
+					Vector3(2 * w, DOOR_CLEAR_HEIGHT - 0.05, DOOR_CLEAR_DEPTH - WALL_ITEM_FLUSH)),
+			})
+	return out
+
+
+## Everything wrong with the placed props: furniture poking into walls or other rooms,
+## things overlapping each other, and anything standing in front of a door.
+func validate() -> Array[String]:
+	var problems: Array[String] = []
+	var zones := door_zones()
+	for i in placed.size():
+		var a: Dictionary = placed[i]
+		var box: AABB = (a.box as AABB).grow(-0.005)
+		if a.kind == "floor":
+			var why := _outside_room(box, a.room)
+			if why != "":
+				problems.append("%s pokes into %s" % [a.name, why])
+		for z: Dictionary in zones:
+			if box.intersects(z.box if a.kind == "floor" else z.flush):
+				problems.append("%s blocks the %s" % [a.name, z.label])
+		for j in range(i + 1, placed.size()):
+			var b: Dictionary = placed[j]
+			if a.kind == "wall" and b.kind == "wall" and (a.piece in RUNS or b.piece in RUNS):
+				continue
+			if box.intersects((b.box as AABB).grow(-0.005)):
+				problems.append("%s overlaps %s" % [a.name, b.name])
+	return problems
+
+
+func _room_name(room: int) -> String:
+	return rooms[room].name if rooms.has(room) else "outside"
+
+
+func _outside_room(box: AABB, room: int) -> String:
+	var c0 := Vector2i(floori(box.position.x / CELL), floori(box.position.z / CELL))
+	var c1 := Vector2i(floori(box.end.x / CELL), floori(box.end.z / CELL))
+	for i in range(c0.x, c1.x + 1):
+		for j in range(c0.y, c1.y + 1):
+			var c := Vector2i(i, j)
+			if room_of(c) != room:
+				return "%s next door" % _room_name(room_of(c))
+			var x0 := i * CELL
+			var z0 := j * CELL
+			var r := AABB(Vector3(x0, box.position.y, z0), Vector3(CELL, box.size.y, CELL)).intersection(box)
+			if r.size.x <= 0.0 or r.size.z <= 0.0:
+				continue
+			if _wall_at(c, N) and r.position.z < z0 + HALF_WALL:
+				return "the north wall"
+			if _wall_at(c, S) and r.end.z > z0 + CELL - HALF_WALL:
+				return "the south wall"
+			if _wall_at(c, W) and r.position.x < x0 + HALF_WALL:
+				return "the west wall"
+			if _wall_at(c, E) and r.end.x > x0 + CELL - HALF_WALL:
+				return "the east wall"
+	return ""
+
+
+func _wall_at(c: Vector2i, side: int) -> bool:
+	return room_of(c + SIDES[side]) != room_of(c)
 
 
 # --------------------------------------------------------------------------- light bake queries

@@ -322,8 +322,9 @@ def piece_doorway():
 
 
 def piece_blast_frame():
-    """Heavy frame for a blast door, both faces (it sits once on the cell edge)."""
-    half, top = 0.85, 2.35
+    """Heavy frame for a blast door, both faces (it sits once on the cell edge).
+    1.36 m opening: the hazard posts stay clear of the side walls of a one-cell corridor."""
+    half, top, post = 0.68, 2.35, 0.16
     p = P("blast_frame", "wall")
     wall_with_opening(p, T, 1, half, top, p.new_island())
     wall_with_opening(p, -T, -1, half, top, p.new_island())
@@ -334,11 +335,12 @@ def piece_blast_frame():
     for sz in (-1, 1):
         z = sz * (T + 0.05)
         for sx in (-1, 1):
-            p.box((sx * (half + 0.1), (top + 0.2) / 2, z), (0.2, top + 0.2, 0.1), "hazard", skip=("bottom",))
-        p.box((0, top + 0.1, z), (2 * half, 0.2, 0.1), "hazard", skip=("left", "right"))
+            p.box((sx * (half + post / 2), (top + 0.2) / 2, z), (post, top + 0.2, 0.1), "hazard",
+                  skip=("bottom", "back" if sz > 0 else "front"))
+        p.box((0, top + 0.1, z), (2 * half, 0.2, 0.1), "hazard", skip=("left", "right", "back" if sz > 0 else "front"))
         # Dogs (latch blocks) on the frame.
         for y in (0.5, 1.2, 1.9):
-            p.box((-(half + 0.03), y, sz * (T + 0.12)), (0.08, 0.14, 0.06), "steel")
+            p.box((-(half + 0.06), y, sz * (T + 0.12)), (0.07, 0.14, 0.06), "steel")
     p.solid((-(1 + half) / 2, H / 2, 0), (1 - half, H, 2 * T))
     p.solid(((1 + half) / 2, H / 2, 0), (1 - half, H, 2 * T))
     p.solid((0, (H + top) / 2, 0), (2 * half, H - top, 2 * T))
@@ -347,7 +349,7 @@ def piece_blast_frame():
 
 
 def piece_blast_leaf():
-    half, top, d = 0.84, 2.34, 0.07
+    half, top, d = 0.67, 2.34, 0.07
     p = P("blast_leaf", "dynamic")
     p.quad((-half, top, d), (half, top, d), (half, 0, d), (-half, 0, d), "blastdoor", (0, 0, 1))
     p.quad((half, top, -d), (-half, top, -d), (-half, 0, -d), (half, 0, -d), "blastdoor", (0, 0, -1))
@@ -357,7 +359,7 @@ def piece_blast_leaf():
     p.quad((half, top, d), (half, top, -d), (half, 0, -d), (half, 0, d), "steel", (1, 0, 0), edge)
     for sz in (-1, 1):
         for y in (0.62, 1.78):
-            p.box((0, y, sz * (d + 0.02)), (1.4, 0.1, 0.04), "olive", skip=("back" if sz > 0 else "front",))
+            p.box((0, y, sz * (d + 0.02)), (2 * half - 0.16, 0.1, 0.04), "olive", skip=("back" if sz > 0 else "front",))
         p.tube((0, 1.2, sz * d), (0, 1.2, sz * (d + 0.07)), 0.07, 8, "steel", caps=True)
     p.solid((0, top / 2, 0), (2 * half, top, 2 * d))
     p.anchors["wheel_front"] = (0, 1.2, d + 0.09)
@@ -371,28 +373,34 @@ def piece_blast_wheel():
 
 
 def piece_stairs():
-    """2 m wide flight over two cells (z +2 -> -2), rising one storey (3 m) toward -z."""
+    """Flight over two cells rising one storey (3 m) toward -z. It starts 0.35 m in from
+    the bottom edge (z = +1.65) so a door on that edge swings clear, and tops out on the
+    far edge (z = -2) level with the landing."""
     p = P("stairs", "stairs")
-    steps, w = 12, 0.85
-    run, rise = 4.0 / steps, H / steps
+    steps, w, z_start = 12, 0.85, 1.65
+    length = z_start + 2.0
+    run, rise = length / steps, H / steps
     tread_isl, riser_isl = p.new_island(), p.new_island()
     for k in range(steps):
-        z0 = 2 - k * run
+        z0 = z_start - k * run
         z1 = z0 - run
         y0, y1 = k * rise, (k + 1) * rise
         p.quad((-w, y1, z0), (w, y1, z0), (w, y0, z0), (-w, y0, z0), "concrete", (0, 0, 1), riser_isl, (0, k * rise))
         p.quad((-w, y1, z1), (w, y1, z1), (w, y1, z0), (-w, y1, z0), "concrete", (0, 1, 0), tread_isl, (0, k * run))
-        p.box((0, y1 - 0.02, z0 - 0.03), (2 * w, 0.04, 0.06), "steel", skip=("bottom", "left", "right", "back"))
-    ang = math.degrees(math.atan2(H, 4.0))
+        # Steel nosing, 5 mm proud of the tread and riser so the faces never coincide.
+        p.box((0, y1 - 0.015, z0 - 0.025), (2 * w - 0.01, 0.04, 0.06), "steel", skip=("bottom", "left", "right", "back"))
+    ang = math.degrees(math.atan2(H, length))
     nrm = (0, math.cos(math.radians(ang)), math.sin(math.radians(ang)))
-    p.solid((0, H / 2 - nrm[1] * 0.1, -nrm[2] * 0.1), (2 * w, 0.2, 5.0), (ang, 0, 0))
+    mid_z = (z_start - 2.0) / 2
+    p.solid((0, H / 2 - nrm[1] * 0.1, mid_z - nrm[2] * 0.1), (2 * w, 0.2, math.hypot(H, length)), (ang, 0, 0))
     return p
 
 
 def piece_pillar():
     p = P("pillar", "pillar")
-    p.box((0, H / 2, 0), (0.3, H, 0.3), "concrete", skip=("top", "bottom"))
-    p.solid((0, H / 2, 0), (0.3, H, 0.3))
+    # 0.32 m: faces sit 1 cm proud of the walls that meet it, so they never z-fight.
+    p.box((0, H / 2, 0), (0.32, H, 0.32), "concrete", skip=("top", "bottom"))
+    p.solid((0, H / 2, 0), (0.32, H, 0.32))
     return p
 
 
@@ -498,8 +506,9 @@ def piece_fuse_box():
     p.quad((-0.12, y + 0.2, T + 0.163), (0.12, y + 0.2, T + 0.163), (0.12, y - 0.04, T + 0.163),
            (-0.12, y - 0.04, T + 0.163), "decal2", (0, 0, 1))
     p.box((0.17, y, T + 0.17), (0.03, 0.08, 0.02), "steel")
-    p.tube((0.12, y + 0.31, T + 0.06), (0.12, H, T + 0.06), 0.025, 6, "steel")
-    p.tube((-0.12, y + 0.31, T + 0.06), (-0.12, H, T + 0.06), 0.025, 6, "steel")
+    # Conduits hug the wall (z < T + 0.06) so they pass behind any pipe run.
+    p.tube((0.12, y + 0.31, T + 0.03), (0.12, H, T + 0.03), 0.02, 6, "steel")
+    p.tube((-0.12, y + 0.31, T + 0.03), (-0.12, H, T + 0.03), 0.02, 6, "steel")
     p.solid((0, y, T + 0.08), (0.46, 0.62, 0.16))
     return p
 
@@ -513,7 +522,7 @@ def piece_shelf():
             p.box((sx * (w / 2 - 0.02), h / 2, sz * (d / 2 - 0.02)), (0.04, h, 0.04), "olive", skip=("bottom",))
     levels = (0.12, 0.62, 1.12, 1.62)
     for y in levels:
-        p.box((0, y, 0), (w, 0.03, d), "olive", skip=())
+        p.box((0, y, 0), (w - 0.012, 0.03, d - 0.012), "olive", skip=())
     rng = random.Random(11)
     for y in levels:
         x = -w / 2 + 0.06
@@ -610,7 +619,7 @@ def piece_generator():
     p.box((0.55, 1.0, -0.2), (0.42, 0.34, 0.24), "machine", skip=("bottom",))
     p.quad((0.4, 1.12, -0.079), (0.52, 1.12, -0.079), (0.52, 1.0, -0.079), (0.4, 1.0, -0.079), "decal0", (0, 0, 1))
     p.quad((0.58, 1.12, -0.079), (0.7, 1.12, -0.079), (0.7, 1.0, -0.079), (0.58, 1.0, -0.079), "decal0", (0, 0, 1))
-    p.quad((0.42, 0.96, 0.351), (0.66, 0.96, 0.351), (0.66, 0.72, 0.351), (0.42, 0.72, 0.351), "decal1", (0, 0, 1))
+    p.quad((-0.12, 0.72, 0.352), (0.12, 0.72, 0.352), (0.12, 0.48, 0.352), (-0.12, 0.48, 0.352), "decal1", (0, 0, 1))
     p.tube((-0.1, 0.9, -0.2), (-0.1, 1.4, -0.2), 0.06, 8, "steel")
     p.tube((-0.1, 1.4, -0.2), (-0.1, 1.55, -0.35), 0.06, 8, "steel")
     p.tube((-0.1, 1.55, -0.35), (-0.1, 3.0, -0.35), 0.06, 8, "steel")
@@ -663,7 +672,7 @@ def piece_chair():
     for sx in (-1, 1):
         for sz in (-1, 1):
             p.box((sx * (s / 2 - 0.03), y / 2, sz * (s / 2 - 0.03)), (0.03, y, 0.03), "steel", skip=("bottom", "top"))
-        p.box((sx * (s / 2 - 0.03), y + 0.22, -(s / 2 - 0.03)), (0.03, 0.42, 0.03), "steel", skip=("bottom",))
+        p.box((sx * (s / 2 - 0.03), y + 0.02 + 0.21, -(s / 2 - 0.03)), (0.03, 0.42, 0.03), "steel", skip=("bottom",))
     p.box((0, y + 0.33, -(s / 2 - 0.03)), (s, 0.16, 0.025), "wood", skip=("bottom",))
     p.solid((0, y / 2, 0), (s, y, s))
     return p

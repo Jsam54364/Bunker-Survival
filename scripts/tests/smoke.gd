@@ -62,6 +62,10 @@ func _run() -> void:
 	check(home.triangle_total > 5000 and home.triangle_total < 60000, "home bunker triangles: %d" % home.triangle_total)
 	check(home.draw_calls < 90, "home bunker draw calls: %d" % home.draw_calls)
 	check(home.switches.size() == 6, "a light switch in every room but the stairwell (%d)" % home.switches.size())
+	var problems := home.layout.validate()
+	for prob in problems:
+		print("      ", prob)
+	check(problems.is_empty(), "nothing overlaps, pokes into walls or blocks a door (%d problems)" % problems.size())
 
 	var p: Player = main.player
 	check(p.is_on_floor(), "player spawns standing on the floor")
