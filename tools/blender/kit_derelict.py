@@ -1,5 +1,5 @@
 """Derelict props kit: med bay and armory furniture, rubble and debris, the keycard door
-leaf, loot containers (body + lid) and every loot item. Its own atlas (clean, rusted,
+leaf and loot containers (body + lid). Loot items have their own kit (kit_items.py). Its own atlas (clean, rusted,
 water-damaged), same pipeline as the bunker kit (see kitlib.py).
 
     python3 tools/blender/kit_derelict.py            # atlas + pieces
@@ -7,7 +7,6 @@ water-damaged), same pipeline as the bunker kit (see kitlib.py).
 
 Containers: the body's "lid" anchor is the hinge; the lid piece is modelled with its
 origin on that hinge, closed, so Godot just rotates it about x to open.
-Items: origin at the bottom centre, resting on whatever they are placed on.
 """
 import math
 import os
@@ -262,94 +261,6 @@ def container(name, size, body_cell, label=None, trim="gunmetal"):
     return [lambda: body, lambda: lid]
 
 
-# =========================================================================== loot items
-
-def item(name, build):
-    def fn():
-        p = P(name, "item")
-        build(p)
-        return p
-    return fn
-
-
-def _can(p):
-    label_tube(p, (0, 0.004, 0), (0, 0.106, 0), 0.037, 8, "tin", "labels:1", "tin")
-
-
-def _bottle(p):
-    p.tube((0, 0, 0), (0, 0.16, 0), 0.04, 8, "plastic", caps=True)
-    p.tube((0, 0.16, 0), (0, 0.2, 0), 0.04, 8, "plastic", r2=0.016)
-    p.tube((0, 0.2, 0), (0, 0.225, 0), 0.017, 6, "red", caps=True)
-
-
-def _filter(p):
-    label_tube(p, (0, 0.004, 0), (0, 0.076, 0), 0.055, 10, "armory", "labels:3", "tin")
-    p.tube((0, 0.08, 0), (0, 0.105, 0), 0.025, 8, "tin", caps=True)
-
-
-def _bandage(p):
-    p.tube((0, 0, 0), (0, 0.07, 0), 0.033, 8, "linen", caps=True)
-
-
-def _pills(p):
-    p.tube((0, 0, 0), (0, 0.055, 0), 0.022, 6, "plastic", caps=True)
-    p.tube((0, 0.055, 0), (0, 0.072, 0), 0.024, 6, "enamel", caps=True)
-
-
-def _battery(p):
-    p.box((0, 0.045, 0), (0.05, 0.09, 0.05), "labels:2", skip=("bottom",))
-    p.tube((0.012, 0.09, 0), (0.012, 0.1, 0), 0.006, 4, "tin", caps=True)
-    p.tube((-0.012, 0.09, 0), (-0.012, 0.1, 0), 0.006, 4, "tin", caps=True)
-
-
-def _fuel(p):
-    p.box((0, 0.2, 0), (0.33, 0.4, 0.15), "red", skip=("bottom",))
-    p.tube((-0.1, 0.42, 0), (0.06, 0.42, 0), 0.015, 5, "red")
-    p.tube((0.11, 0.4, 0), (0.15, 0.46, 0), 0.02, 6, "tin", caps=True)
-
-
-def _scrap(p):
-    rng = random.Random(2)
-    for k in range(4):
-        p.tube((rng.uniform(-0.12, 0.12), 0.01 + k * 0.012, -0.12), (rng.uniform(-0.12, 0.12), 0.01 + k * 0.012, 0.12), 0.008, 4, "rebar")
-    p.rbox((0.02, 0.04, 0.0), (0.16, 0.006, 0.12), (8, 25, 4), "tin")
-    p.rbox((-0.04, 0.055, 0.03), (0.1, 0.006, 0.09), (-6, 70, 10), "rebar")
-
-
-def _parts(p):
-    p.box((0, 0.06, 0), (0.2, 0.12, 0.15), "cardboard", skip=("bottom",))
-    for k, c in enumerate(("red", "plastic", "gunmetal")):
-        p.tube((-0.05 + k * 0.05, 0.11, 0.0), (-0.07 + k * 0.06, 0.18, 0.03), 0.006, 4, c)
-
-
-def _ammo(p):
-    p.box((0, 0.055, 0), (0.2, 0.11, 0.09), "armory", skip=("bottom",))
-    p.box((0, 0.118, 0), (0.08, 0.015, 0.02), "gunmetal")
-
-
-def _card(index):
-    def build(p):
-        p.box((0, 0.002, 0), (0.086, 0.004, 0.054), "plastic", face_cells={"top": f"cards:{index}"}, skip=("bottom",))
-    return build
-
-
-def _logbook(p):
-    p.box((0, 0.0175, 0), (0.21, 0.035, 0.28), "paper", face_cells={"top": "cards:3"}, skip=("bottom",))
-    p.box((-0.104, 0.0175, 0), (0.006, 0.037, 0.282), "cards:3", skip=("bottom",))
-
-
-def _medkit(p):
-    p.box((0, 0.045, 0), (0.26, 0.09, 0.18), "enamel", face_cells={"top": "labels:0"}, skip=("bottom",))
-
-
-ITEMS = [
-    item("can_food", _can), item("water_bottle", _bottle), item("filter_cartridge", _filter),
-    item("bandage", _bandage), item("pills", _pills), item("battery", _battery), item("fuel_can", _fuel),
-    item("scrap", _scrap), item("parts", _parts), item("ammo_box", _ammo), item("keycard_red", _card(0)),
-    item("keycard_blue", _card(1)), item("keycard_green", _card(2)), item("logbook", _logbook),
-    item("medkit", _medkit),
-]
-
 PIECES = [
     piece_cot, piece_med_cabinet, piece_iv_stand, piece_med_cart, piece_weapon_rack, piece_ammo_crate,
     piece_rubble_doorway, piece_rubble_small, piece_rubble_heap, piece_beam_fallen, piece_papers,
@@ -358,7 +269,6 @@ PIECES = [
     *container("cache_crate", (0.7, 0.42, 0.45), "armory", trim="gunmetal"),
     *container("medbox", (0.5, 0.28, 0.32), "enamel", label="labels:0"),
     *container("strongbox", (0.6, 0.38, 0.42), "gunmetal", trim="armory"),
-    *ITEMS,
 ]
 
 

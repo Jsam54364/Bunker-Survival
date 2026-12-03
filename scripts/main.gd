@@ -29,6 +29,7 @@ var _pending_holds: Array[Vector2] = []
 var _release_pending := false
 var _pending_release := Vector2.ZERO
 var held: Pickup = null   # the item in your hand, if any
+var texel_density := 80.0 # texels per metre on every surface (the pixel-size setting)
 var _travelling := false
 
 
@@ -184,6 +185,9 @@ func _on_resize() -> void:
 func _apply_settings(_key: String) -> void:
 	post.set_shader_parameter(&"composite", 1.0 if Settings.get_value("tv_filter") else 0.0)
 	fps_label.visible = bool(Settings.get_value("show_fps"))
+	var px: int = clampi(int(Settings.get_value("pixel_size")), 0, Settings.PIXEL_SIZES.size() - 1)
+	texel_density = Settings.PIXEL_SIZES[px][1]
+	RenderingServer.global_shader_parameter_set(&"g_texel_density", texel_density)
 
 
 func _process(delta: float) -> void:

@@ -42,6 +42,13 @@ func _ready() -> void:
 			_place(Vector3(p.x, 0.05, p.y), atan2(-dir.x, -dir.y), -0.12)
 			d.lights.set_state(r.section, true)
 			await _shot("%d_%s" % [sd, r.type])
+			if r.type == "flooded_wing":   # wade in and look down at the water
+				var q := door + dir * 1.6
+				_place(Vector3(q.x, -0.55, q.y), atan2(-dir.x, -dir.y) + 0.5, -0.5)
+				main.player.velocity = Vector3(dir.x, 0, dir.y) * 1.2
+				await _shot("%d_%s_wading" % [sd, r.type])
+				_place(Vector3(p.x, 0.05, p.y), atan2(-dir.x, -dir.y), -0.55)
+				await _shot("%d_%s_steps" % [sd, r.type])
 		for dd in d.doors:
 			if dd is SwingDoor:
 				var xf: Transform3D = (dd as SwingDoor).global_transform

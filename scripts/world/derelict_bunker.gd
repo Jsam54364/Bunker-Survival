@@ -9,7 +9,7 @@ signal travel(destination: String)
 
 const FOG_COLOR := Color(0.022, 0.025, 0.028)
 const LAMP_LIGHT := Color(1.0, 0.82, 0.6)
-const WATER_LEVEL := 0.35
+const WATER_LEVEL := -0.03   # flooded rooms are sunk; their water is level with the doorways
 
 var seed := 0
 var plan: DerelictGenerator
@@ -153,7 +153,7 @@ func _asm_water(mb: MeshBuilder, id: int) -> void:
 	# Baked with the room's lamps once everything else is built.
 	_pending_water.append({"node": node, "mb": mb, "mat": mat})
 	var area := WaterVolume.new()
-	area.setup(plan.rooms[id].cells, WATER_LEVEL)
+	area.setup(plan.rooms[id].cells, WATER_LEVEL, -float(layout.sunk.get(id, 0.0)), mat)
 	add_child(area)
 
 

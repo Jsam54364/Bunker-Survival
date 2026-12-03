@@ -23,22 +23,24 @@ Every push to `main` builds a debug APK with GitHub Actions.
 ## The PS2 look
 
 - The 3D scene renders into a viewport 448 lines tall (as wide as your screen's shape needs) and is upscaled "sharp bilinear": every pixel stays a crisp block with only its edges smoothed. **TV filter** in settings (off by default) adds a soft composite blur and scanlines.
-- **Pixel-grunge textures:** baked from procedural Blender materials at full size, shrunk 3x with a detail-keeping filter (thin seams, cracks and bolts survive), grimed over (dirt patches, film, drips, stains, speckle, scratches; all tiling), reduced to 40 colours per cell with a strong ordered dither and blown back up in hard 3x3 blocks. In game they're sampled nearest-neighbour (mipmapped), so texels stay chunky.
+- **Pixel-grunge textures, one pixel size everywhere:** atlases are baked from procedural Blender materials and grimed over (dirt patches, film, drips, stains, speckle, scratches; all tiling). In game every surface (walls, furniture, the smallest item, even the water) is drawn on the same world-space texel grid: 80 texels per metre by default. Each vertex carries how many atlas pixels it has per metre (worked out from the mesh when the kit loads), and the shader snaps the lookup to that grid, averages one texel from the mip chain and posterises it with an ordered dither. **Texture pixels** in settings switches between Small (80/m), Medium (56/m) and Large (40/m, the old chunkier look).
 - Lighting is per vertex: lamps and ambient occlusion are baked into vertex colours when a level is built, in 8 switchable light groups (one per room in the home bunker). The flashlight is the only dynamic light and is computed in the shaders. Fog is per vertex in the shader. There are no normal maps: metal uses a sphere-mapped matcap, bright lights get glow sprites and objects get blob shadows.
 
 ## The bunker kit
 
-`tools/blender/kit_bunker.py` builds the whole kit in headless Blender: 30 modular pieces on a 2 m grid with 3 m storeys (floor, ceiling, wall, doorway, blast door frame/leaf/wheel, stairs, pillar, pipes, vent, cable tray, lamps, switch, fuse box, shelf, bunk, locker, crates, drum, generator, workbench, table, chair, water tank, air filter), all within the polygon budgets, with per-piece Cycles AO.
+`tools/blender/kit_bunker.py` builds the whole kit in headless Blender: 41 modular pieces on a 2 m grid with 3 m storeys (floor, ceiling, wall, doorway, blast door frame/leaf/wheel, stairs, pillar, pipe runs that bend back into the wall at their ends, pipe drop, vent, cable tray, lamps, switch, fuse box, shelf, bunk with ladder, locker, crates, drum, generator, workbench, table, chair, water tank, air filter, sunken-room lining and steps), all within the polygon budgets, with per-piece Cycles AO. Bent pipes are swept along a path with rounded bends, so corners never open up.
 
-All pieces share one 1024 px atlas of sixteen 256 px cells, baked from procedural materials and put through the pixel-grunge pass above. Each condition variant (clean, rusted, water-damaged) is another atlas with the same layout, so a piece changes condition by swapping the texture. Collapsed variants are geometry: cracked walls, collapsed ceilings, rubble heaps and rubble-filled doorways. A second kit (`kit_derelict.py`, its own atlas) holds the med bay and armory furniture, debris, the keycard door, loot containers and every loot item.
+All pieces share one 1024 px atlas of sixteen 256 px cells, baked from procedural materials and put through the pixel-grunge pass above. Each condition variant (clean, rusted, water-damaged) is another atlas with the same layout, so a piece changes condition by swapping the texture. Collapsed variants are geometry: cracked walls, collapsed ceilings, rubble heaps and rubble-filled doorways. A second kit (`kit_derelict.py`, its own atlas) holds the med bay and armory furniture, debris, the keycard door and loot containers. A third (`kit_items.py`) holds all 33 loot items as closed low-poly models (they're physics objects, so they get seen from every side), scaled up 1.25x from real size, with an atlas of 64 smaller cells: glass, brass, copper, rope, wax, foil, tape, rubber, cloth and bold labels.
+
+**Items:** canned food, bottled water, ration bar, jar of preserves, canteen, purification tablets, bandage, painkillers, first-aid kit, antiseptic, iodine tablets, gas mask filter, gas mask, battery, light bulb, fuse, candle, matches, radio valve, fuel can, scrap metal, electrical parts, duct tape, copper wire, rope, cloth rags, wrench, screwdriver, ammunition, three keycards and the bunker logbook.
 
 In Godot, `GridLayout` turns a room plan into kit pieces (walls, doorways, blast doors and corner pillars are placed automatically). `KitAssembler` merges each room into a few meshes, bakes the lighting and builds collision. The home bunker (`scripts/world/home_bunker.gd`) is about 12k triangles in about 45 draw calls.
 
 ## Derelict bunkers
 
-`DerelictGenerator` plans a bunker from a seed in passes, each with its own random stream: rooms of seven types (dormitory, storage, med bay, generator room, armory, flooded wing, collapsed tunnel) grown out from an entrance stairwell and joined by corridors, plus a couple of extra doors for loops. The deepest room holds the objective. Keycard doors and a power-locked blast door sit on the way to it. Each key or breaker is placed somewhere reachable before its lock, and the plan is played through to prove it can be finished. Rooms are grouped into up to 8 power sections; some start dark until their breaker is thrown. The decay pass adds clean, rusted and water-damaged rooms, cracked walls, collapsed ceilings, broken lamps, and rubble-blocked doorways (only where a loop keeps everything reachable). Rule-based dressing and per-type loot tables scaled by depth fill the rooms. Furniture that would cut a room off is taken back out.
+`DerelictGenerator` plans a bunker from a seed in passes, each with its own random stream: rooms of seven types (dormitory, storage, med bay, generator room, armory, flooded wing, collapsed tunnel) grown out from an entrance stairwell and joined by corridors, plus a couple of extra doors for loops. The deepest room holds the objective. Keycard doors and a power-locked blast door sit on the way to it. Each key or breaker is placed somewhere reachable before its lock, and the plan is played through to prove it can be finished. Rooms are grouped into up to 8 power sections; some start dark until their breaker is thrown. Flooded wings are sunk 0.6 m below their doorways: steps lead down into murky water that sits level with the doorway floor (rippling, with scum, flashlight glints and rings where you wade). The decay pass adds clean, rusted and water-damaged rooms, cracked walls, collapsed ceilings, broken lamps, and rubble-blocked doorways (only where a loop keeps everything reachable). Rule-based dressing and per-type loot tables scaled by depth fill the rooms. Furniture that would cut a room off is taken back out.
 
-Every plan is checked: nothing overlaps or pokes into a wall, every door has a clear approach, every doorway and every item can be walked to. The smoke test runs 25 seeds, and `scenes/tests/gen_check.tscn` runs as many as you like (120/120 clean at the time of writing). The pause menu shows the current and next seed, and can jump into any seed.
+Every plan is checked: nothing overlaps or pokes into a wall, every door has a clear approach, every doorway and every item can be walked to. The smoke test runs 25 seeds, and `scenes/tests/gen_check.tscn` runs as many as you like (150/150 clean at the time of writing). The pause menu shows the current and next seed, and can jump into any seed.
 
 ## Stages
 
@@ -77,7 +79,8 @@ scenes/tests/              smoke test (CI) and visual tour (screenshots)
 ```
 pip install bpy==5.3.0 pillow numpy
 python3 tools/blender/kit_bunker.py        # atlas + pieces (or: atlas / pieces)
-python3 tools/blender/kit_derelict.py      # med bay, armory, rubble, doors, containers, loot
+python3 tools/blender/kit_derelict.py      # med bay, armory, rubble, doors, containers
+python3 tools/blender/kit_items.py         # every loot item
 python3 tools/blender/shared_textures.py   # matcap
 ```
 
@@ -86,4 +89,5 @@ python3 tools/blender/shared_textures.py   # matcap
 ```
 godot --headless --path . res://scenes/tests/smoke.tscn
 xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/visual_tour.tscn
+xvfb-run -s "-screen 0 512x512x24" godot --rendering-driver opengl3 --resolution 384x384 res://scenes/tests/piece_gallery.tscn   # every piece, two views
 ```

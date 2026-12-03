@@ -4,7 +4,7 @@ class_name KitLibrary
 ## unique across kits. Each kit has one atlas per condition variant (clean, rusted,
 ## water); a piece changes condition just by its material.
 
-const KITS := ["bunker", "derelict"]
+const KITS := ["bunker", "derelict", "items"]
 const VARIANTS := ["clean", "rusted", "water"]
 const METAL_SHINE := 0.34
 
@@ -13,6 +13,7 @@ static var _meta: Dictionary = {}     # name -> manifest entry
 static var _kit_of: Dictionary = {}   # name -> kit
 static var _materials: Dictionary = {}
 static var _atlases: Dictionary = {}
+static var _cells: Dictionary = {}    # kit -> Vector2(cell px, gutter px) of its atlas grid
 
 
 static func ensure_loaded() -> void:
@@ -21,16 +22,19 @@ static func ensure_loaded() -> void:
 	for kit: String in KITS:
 		var base := "res://assets/kit/%s/%s_kit" % [kit, kit]
 		var json: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(base + ".json"))
+		_cells[kit] = Vector2(json.get("cell_px", 256), json.get("gutter_px", 8))
 		var root: Node = (load(base + ".glb") as PackedScene).instantiate()
 		for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 			var name := String(mi.name)
 			var surfaces := []
 			for s in mi.mesh.get_surface_count():
 				var mat := mi.mesh.surface_get_material(s)
+				var arrays := mi.mesh.surface_get_arrays(s)
 				surfaces.append({
 					"metal": mat != null and mat.resource_name == "kit_metal",
 					"kit": kit,
-					"arrays": mi.mesh.surface_get_arrays(s),
+					"arrays": arrays,
+					"density": MeshBuilder.uv_density(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_TEX_UV], arrays[Mesh.ARRAY_INDEX]),
 				})
 			_pieces[name] = surfaces
 			_kit_of[name] = kit
@@ -53,7 +57,7 @@ static func kit_of(piece: String) -> String:
 	return _kit_of.get(piece, "")
 
 
-## [{metal: bool, kit: String, arrays: Array}]
+## [{metal: bool, kit: String, arrays: Array, density: PackedVector2Array}]
 static func surfaces(piece: String) -> Array:
 	ensure_loaded()
 	assert(_pieces.has(piece), "kit piece missing: " + piece)
@@ -97,5 +101,6 @@ static func material(kit: String, metal: bool, variant: String) -> ShaderMateria
 		m.shader = MaterialLib.WORLD_SHADER
 	m.set_shader_parameter(&"albedo_tex", atlas(kit, variant))
 	m.set_shader_parameter(&"tint", Color.WHITE)
+	m.set_shader_parameter(&"atlas_cells", _cells.get(kit, Vector2(256, 8)))
 	_materials[key] = m
 	return m

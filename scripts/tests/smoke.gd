@@ -57,7 +57,30 @@ func _run() -> void:
 		for v: String in KitLibrary.VARIANTS:
 			if KitLibrary.atlas(kit, v) != null:
 				atlases += 1
-	check(atlases == 6, "clean, rusted and water-damaged atlases for both kits (%d)" % atlases)
+	check(atlases == KitLibrary.KITS.size() * 3, "clean, rusted and water-damaged atlases for every kit (%d)" % atlases)
+	var no_density := 0
+	for n: String in names:
+		for surf: Dictionary in KitLibrary.surfaces(n):
+			var dens: PackedVector2Array = surf.density
+			for dv in dens:
+				if dv.x <= 0.0 or dv.y <= 0.0:
+					no_density += 1
+	check(no_density == 0, "every vertex knows its texel density (%d missing)" % no_density)
+	var no_model := []
+	for id: String in Items.DB:
+		if not KitLibrary.has(Items.piece(id)):
+			no_model.append(id)
+	check(no_model.is_empty() and Items.DB.size() >= 30, "all %d items have a model %s" % [Items.DB.size(), str(no_model)])
+	var flooded := DerelictGenerator.new().generate(24757)
+	var sunk_room := -1
+	for r: Dictionary in flooded.rooms:
+		if r.type == "flooded_wing":
+			sunk_room = r.id
+	var lowered := sunk_room >= 0 and flooded.layout.sunk.has(sunk_room)
+	for l: Dictionary in flooded.loot:
+		if l.room == sunk_room and (l.xf as Transform3D).origin.y > -0.3:
+			lowered = false
+	check(lowered, "a flooded wing's floor (and what's on it) sits below its doorways")
 
 	# The derelict generator: many seeds, every one solvable and clean.
 	var gen_bad := 0
@@ -202,6 +225,13 @@ func _run() -> void:
 	Settings.set_value("tv_filter", true)
 	check(main.post.get_shader_parameter("composite") == 1.0, "and on")
 	Settings.set_value("tv_filter", tv)
+	var px: int = Settings.get_value("pixel_size")
+	Settings.set_value("pixel_size", 2)
+	var big: float = main.texel_density
+	Settings.set_value("pixel_size", 0)
+	var small: float = main.texel_density
+	Settings.set_value("pixel_size", px)
+	check(small == 80.0 and big == 40.0, "texture pixel size setting (%.0f / %.0f texels per metre)" % [small, big])
 
 
 func _touch(index: int, pos: Vector2, pressed: bool) -> void:

@@ -98,3 +98,7 @@ g_flash_color={
 "type": "vec3",
 "value": Vector3(1, 0.9, 0.72)
 }
+g_texel_density={
+"type": "float",
+"value": 80.0
+}

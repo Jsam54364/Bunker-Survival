@@ -33,8 +33,12 @@ class Kit:
     """cells: name -> (column, row, world size (w, h) m, mode "tile"|"fill", metal, fn(nb, r, size)
     or None for drawn sheets). `drawn` maps such names to fn(r, px) -> float sRGB array."""
 
-    def __init__(self, name, cells, drawn=None):
+    def __init__(self, name, cells, drawn=None, grid=4):
         self.name = name
+        self.grid = grid                       # cells per atlas side: 4 (256 px) or 8 (128 px)
+        self.cell_px = ATLAS_PX // grid
+        self.gutter = GUTTER if grid == 4 else 4
+        self.use_px = self.cell_px - 2 * self.gutter
         self.out = os.path.join(pslib.ROOT, "assets", "kit", name)
         self.cells = cells
         self.names = list(cells)
@@ -62,24 +66,24 @@ class Kit:
             for variant in ("clean", "rusted"):
                 r = 0.0 if variant == "clean" else 1.0
                 if fn is None:
-                    rgb = self.drawn[name](r, USE_PX)
+                    rgb = self.drawn[name](r, self.use_px)
                 else:
-                    rgb = pslib.bake_array(lambda nb, fn=fn, size=size, r=r: fn(nb, r, size), size=USE_PX)
-                # Pixel-grunge look: a third of the resolution, grimed over, a small
-                # dithered palette, then blown back up in hard-edged blocks.
-                low = pslib.pixelate(rgb)
+                    rgb = pslib.bake_array(lambda nb, fn=fn, size=size, r=r: fn(nb, r, size), size=self.use_px)
+                # Grime goes on at full detail; the game shows it on a fixed world-space
+                # texel grid (shaders/ps2_common.gdshaderinc: ps2_texel), averaging and
+                # posterising each texel there, so the bake stays unreduced.
                 seed = sum(map(ord, self.name + name))
                 drawn = fn is None
-                low = pslib.grunge(low, seed + int(r * 7), amount=(0.55 if drawn else 1.0) + 0.35 * r)
-                outs = {variant: low}
+                img = pslib.grunge(rgb, seed + int(r * 7), amount=(0.55 if drawn else 1.0) + 0.35 * r)
+                outs = {variant: img}
                 if variant == "rusted":
-                    outs["water"] = water_damage(low, name, mode)
+                    outs["water"] = water_damage(img, name, mode)
                 for v, img in outs.items():
                     tiles = mode == "tile"
-                    img8 = pslib.reduce(img, colors=pslib.GRUNGE_COLORS if not drawn else 24, dither=4.5)
-                    img8 = pslib.blocks(img8)
-                    img8 = pslib.pad(img8, GUTTER, wrap_x=tiles, wrap_y=tiles and name != "wall")
-                    atlases[v][cy * CELL_PX:(cy + 1) * CELL_PX, cx * CELL_PX:(cx + 1) * CELL_PX] = img8
+                    img8 = (np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)
+                    img8 = pslib.pad(img8, self.gutter, wrap_x=tiles, wrap_y=tiles and name != "wall")
+                    cp = self.cell_px
+                    atlases[v][cy * cp:(cy + 1) * cp, cx * cp:(cx + 1) * cp] = img8
             print(f"  {self.name}: {name}")
         for v, a in atlases.items():
             print("atlas ->", pslib.save_rgb(os.path.join(self.out, f"kit_{self.name}_{v}.png"), a))
@@ -94,7 +98,8 @@ class Kit:
             built.append((p, to_object(self, p, mats)))
         objs = [b[1] for b in built]
         bake_ao(objs)
-        manifest = {"version": 1, "kit": self.name, "grid": 2.0, "storey": H, "half_wall": T, "pieces": {}}
+        manifest = {"version": 1, "kit": self.name, "grid": 2.0, "storey": H, "half_wall": T,
+                    "cell_px": self.cell_px, "gutter_px": self.gutter, "pieces": {}}
         for p, obj in built:
             manifest["pieces"][p.name] = manifest_entry(p, obj)
             print(f"  {p.name:16s} {manifest['pieces'][p.name]['tris']:4d} tris")
@@ -152,6 +157,18 @@ def water_damage(rgb, name, mode):
 
 
 # =========================================================================== modelling
+
+def scale_piece(p, s):
+    """Scale a modelled piece about its origin, UVs (metres) included, so textures keep
+    their real-world size. Collision boxes and anchors too."""
+    for v in p.bm.verts:
+        v.co *= s
+    for f in p.bm.faces:
+        for l in f.loops:
+            l[p.uv].uv = (l[p.uv].uv[0] * s, l[p.uv].uv[1] * s)
+    p.collide = [[x * s for x in c[:6]] + list(c[6:]) for c in p.collide]
+    p.anchors = {k: tuple(x * s for x in v) for k, v in p.anchors.items()}
+
 
 def B(p):
     """Godot (x, y, z) -> Blender vector."""
@@ -299,8 +316,9 @@ class P:
                 continue
             self.quad(*[vadd(c, turn(q)) for q in (a, b, cc, d)], cell, turn(n))
 
-    def tube(self, a, b, r, sides, cell, caps=False, r2=None, smooth=True, island=None):
-        """Round tube (or frustum if r2 is given) from a to b. U wraps, V runs along."""
+    def tube(self, a, b, r, sides, cell, caps=False, r2=None, smooth=True, island=None, double=False):
+        """Round tube (or frustum if r2 is given) from a to b. U wraps, V runs along.
+        double: also face inwards (open shells you can see into, like a lamp shade)."""
         r2 = r if r2 is None else r2
         axis = vsub(b, a)
         length = vlen(axis)
@@ -325,6 +343,16 @@ class P:
             mid = vnorm(vadd(dirs[i], dirs[j]))
             self._face([ring_a[i], ring_a[j], ring_b[j], ring_b[i]],
                        [(u0, 0), (u1, 0), (u1, length), (u0, length)], cell, island, mid, smooth)
+        if double:
+            inner_a = [self.bm.verts.new(v.co.copy()) for v in ring_a]
+            inner_b = [self.bm.verts.new(v.co.copy()) for v in ring_b]
+            isl2 = self.new_island()
+            for i in range(sides):
+                j = (i + 1) % sides
+                u0, u1 = circ * i / sides, circ * (i + 1) / sides
+                mid = vnorm(vadd(dirs[i], dirs[j]))
+                self._face([inner_a[j], inner_a[i], inner_b[i], inner_b[j]],
+                           [(u1, 0), (u0, 0), (u0, length), (u1, length)], cell, isl2, vmul(mid, -1), smooth)
         if caps:
             for ring, rr, n in ((ring_a, r, vmul(d, -1)), (ring_b, r2, d)):
                 cap = self.new_island()
@@ -333,6 +361,152 @@ class P:
                 f = self._face(list(ring), uvs, cell, cap, n)
                 for e in f.edges:
                     e.smooth = False  # keep the rim crisp next to smooth sides
+
+    def pipe(self, pts, r, sides, cell, caps=(False, False), bend=None, flanges=False, island_len=None):
+        """A pipe swept along the polyline `pts` with rounded bends (radius `bend`, default
+        2.5 r), so corners never open up. One UV island: u round, v along, in metres.
+        caps: close (start, end). flanges: a collar at each bend."""
+        bend = 2.5 * r if bend is None else bend
+        path = [pts[0]]
+        corners = []
+        for i in range(1, len(pts) - 1):
+            if bend <= 0:   # dense paths (coils): plain mitred corners
+                path.append(pts[i])
+                continue
+            p0, p1, p2 = pts[i - 1], pts[i], pts[i + 1]
+            d0 = vnorm(vsub(p1, p0))
+            d1 = vnorm(vsub(p2, p1))
+            cosang = max(-1.0, min(1.0, d0[0] * d1[0] + d0[1] * d1[1] + d0[2] * d1[2]))
+            ang = math.acos(cosang)
+            if ang < 1e-3:
+                path.append(p1)
+                continue
+            t = min(bend * math.tan(ang / 2), vlen(vsub(p1, p0)) * 0.45, vlen(vsub(p2, p1)) * 0.45)
+            a = vsub(p1, vmul(d0, t))
+            b = vadd(p1, vmul(d1, t))
+            k = max(2, int(math.ceil(ang / (math.pi / 8))))
+            for j in range(k + 1):
+                u = j / k
+                q = vadd(vadd(vmul(a, (1 - u) ** 2), vmul(p1, 2 * (1 - u) * u)), vmul(b, u * u))
+                path.append(q)
+            corners.append((p1, vnorm(vadd(d0, d1))))
+        path.append(pts[-1])
+        clean = [path[0]]
+        for q in path[1:]:
+            if vlen(vsub(q, clean[-1])) > 1e-4:
+                clean.append(q)
+        path = clean
+        n = len(path)
+        segs = [vnorm(vsub(path[i + 1], path[i])) for i in range(n - 1)]
+        tans = [segs[0]] + [vnorm(vadd(segs[i - 1], segs[i])) for i in range(1, n - 1)] + [segs[-1]]
+        side = vcross(tans[0], (0, 1, 0))
+        if vlen(side) < 0.1:
+            side = vcross(tans[0], (1, 0, 0))
+        side = vnorm(side)
+        island = self.new_island()
+        circ = math.tau * r
+        rings, along, dist = [], [], 0.0
+        for i in range(n):
+            t = tans[i]
+            side = vsub(side, vmul(t, side[0] * t[0] + side[1] * t[1] + side[2] * t[2]))
+            side = vnorm(side)
+            up = vcross(side, t)
+            scale = 1.0
+            if 0 < i < n - 1:
+                c = segs[i - 1][0] * segs[i][0] + segs[i - 1][1] * segs[i][1] + segs[i - 1][2] * segs[i][2]
+                scale = 1.0 / max(math.cos(math.acos(max(-1.0, min(1.0, c))) / 2), 0.5)
+            if i > 0:
+                dist += vlen(vsub(path[i], path[i - 1]))
+            along.append(dist)
+            ring = []
+            for k in range(sides):
+                a = math.tau * k / sides
+                nrm = vadd(vmul(side, math.cos(a)), vmul(up, math.sin(a)))
+                ring.append((self.bm.verts.new(B(vadd(path[i], vmul(nrm, r * scale)))), nrm))
+            rings.append(ring)
+        start = 0.0
+        for i in range(n - 1):
+            if island_len and along[i] - start > island_len:   # long pipes: a new texture window
+                island, start = self.new_island(), along[i]
+            for k in range(sides):
+                j = (k + 1) % sides
+                u0, u1 = circ * k / sides, circ * (k + 1) / sides
+                mid = vnorm(vadd(rings[i][k][1], rings[i][j][1]))
+                self._face([rings[i][k][0], rings[i][j][0], rings[i + 1][j][0], rings[i + 1][k][0]],
+                           [(u0, along[i]), (u1, along[i]), (u1, along[i + 1]), (u0, along[i + 1])],
+                           cell, island, mid, True)
+        for end, ring, d in ((0, rings[0], vmul(tans[0], -1)), (1, rings[-1], tans[-1])):
+            if caps[end]:
+                cap = self.new_island()
+                uvs = [(r + r * math.cos(math.tau * k / sides), r + r * math.sin(math.tau * k / sides)) for k in range(sides)]
+                f = self._face([v for v, _ in ring], uvs, cell, cap, d)
+                for e in f.edges:
+                    e.smooth = False
+        if flanges:
+            for c, d in corners:
+                self.tube(vsub(c, vmul(d, 0.012)), vadd(c, vmul(d, 0.012)), r * 1.35, sides, cell, caps=True)
+
+    def lathe(self, prof, sides, cells, c=(0.0, 0.0, 0.0), phase=0.0, join=True):
+        """Revolve a profile [(r, y), ...] about the vertical axis through c. Walk the
+        profile with the outside on your right (bottom centre -> out -> up -> in at the
+        top) and faces point outwards. cells: one cell for every band or a list with one
+        per band. Bands have their own vertices, so they meet at hard edges; r = 0 closes to
+        a point. UVs: u round, v from the top of the profile down (labels read upright), in
+        metres; with `join`, neighbouring bands of the same cell share one UV island (a label
+        spanning several bands is drawn once across all of them)."""
+        if isinstance(cells, str):
+            cells = [cells] * (len(prof) - 1)
+        total = sum(math.hypot(prof[j + 1][0] - prof[j][0], prof[j + 1][1] - prof[j][1]) for j in range(len(prof) - 1))
+        v_at = 0.0
+        last_cell, island = None, None
+        for j in range(len(prof) - 1):
+            (r0, y0), (r1, y1) = prof[j], prof[j + 1]
+            dr, dy = r1 - r0, y1 - y0
+            seg = math.hypot(dr, dy)
+            if seg < 1e-6:
+                continue
+            n2 = (dy / seg, -dr / seg)
+            if not (join and cells[j] == last_cell):
+                island = self.new_island()
+            last_cell = cells[j]
+            circ = math.tau * max(r0, r1)
+            ring0, ring1, dirs = [], [], []
+            for i in range(sides):
+                a = math.tau * i / sides + phase
+                d = (math.cos(a), 0.0, math.sin(a))
+                dirs.append(d)
+                ring0.append(self.bm.verts.new(B(vadd(c, (d[0] * r0, y0, d[2] * r0)))) if r0 > 1e-6 else None)
+                ring1.append(self.bm.verts.new(B(vadd(c, (d[0] * r1, y1, d[2] * r1)))) if r1 > 1e-6 else None)
+            if r0 <= 1e-6:
+                ring0 = [self.bm.verts.new(B(vadd(c, (0.0, y0, 0.0))))] * sides
+            if r1 <= 1e-6:
+                ring1 = [self.bm.verts.new(B(vadd(c, (0.0, y1, 0.0))))] * sides
+            smooth = abs(dy) > 1e-6 and abs(dr) < abs(dy) * 3.0
+            for i in range(sides):
+                k = (i + 1) % sides
+                u0, u1 = circ * i / sides, circ * (i + 1) / sides
+                md = vnorm(vadd(dirs[i], dirs[k]))
+                nrm = (md[0] * n2[0], n2[1], md[2] * n2[0])
+                va, vb = total - v_at, total - v_at - seg
+                quad = [(ring0[i], (u0, va)), (ring0[k], (u1, va)), (ring1[k], (u1, vb)), (ring1[i], (u0, vb))]
+                uniq, seen = [], set()
+                for vert, uv in quad:
+                    if id(vert) not in seen:
+                        seen.add(id(vert))
+                        uniq.append((vert, uv))
+                if len(uniq) >= 3:
+                    self._face([q[0] for q in uniq], [q[1] for q in uniq], cells[j], island, nrm, smooth)
+            v_at += seg
+
+    def mark(self):
+        """Vertex count now: pass to xform_since() to move what you build next."""
+        return len(self.bm.verts)
+
+    def xform_since(self, mark, fn):
+        """Move every vertex made since `mark` through fn(godot_point) -> godot_point
+        (squash, tilt, lay a lathed shape on its side...)."""
+        for v in list(self.bm.verts)[mark:]:
+            v.co = B(fn(G(v.co)))
 
     def ring(self, c, axis, R, r, segs, cell, spokes=0):
         """Hand-wheel: a rim of short tubes around `axis`, plus optional spokes and hub."""
@@ -369,15 +543,16 @@ def atlas_uvs(p):
     rng = random.Random(p.name)
     for isl, faces in sorted(islands.items()):
         key = faces[0][p.cell_l]
+        cp, gp, up = kit.cell_px, kit.gutter, kit.use_px
         if key >= 100:
             cx, cy, _, _, _, _ = kit.cells[kit.names[(key - 100) // 4]]
             sub = (key - 100) % 4
-            rect = (cx * CELL_PX + GUTTER + (sub % 2) * USE_PX / 2, cy * CELL_PX + GUTTER + (sub // 2) * USE_PX / 2, USE_PX / 2)
+            rect = (cx * cp + gp + (sub % 2) * up / 2, cy * cp + gp + (sub // 2) * up / 2, up / 2)
             mode, size = "fill", (1.0, 1.0)
         else:
             name = kit.names[key]
             cx, cy, size, mode, _, _ = kit.cells[name]
-            rect = (cx * CELL_PX + GUTTER, cy * CELL_PX + GUTTER, USE_PX)
+            rect = (cx * cp + gp, cy * cp + gp, up)
         us = [l[p.uv].uv[0] for f in faces for l in f.loops]
         vs = [l[p.uv].uv[1] for f in faces for l in f.loops]
         u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)

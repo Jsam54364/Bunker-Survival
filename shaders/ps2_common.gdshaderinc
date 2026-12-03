@@ -11,6 +11,13 @@
 //   3. The player's flashlight, the only dynamic light: distance and N.L per vertex,
 //      cone shape per pixel so the beam edge stays round on big polygons.
 // Fog is linear with view depth, computed per vertex, and works in the Compatibility renderer.
+//
+// Textures: every surface shows the same size of pixel in the world, g_texel_density
+// texels per metre, whatever size of atlas region its UVs were stretched over. Each vertex
+// carries its atlas pixels per metre along u and v (CUSTOM0.xy, worked out from the mesh
+// when the kit loads); ps2_texel() snaps the lookup to a grid of that many atlas pixels
+// per texel, anchored at the atlas cell's corner, takes the mip level that averages one
+// texel, and posterises it with an ordered dither on the same grid.
 
 global uniform vec3 g_fog_color;
 global uniform vec2 g_fog_range;     // start, end (metres)
@@ -23,6 +30,34 @@ global uniform vec3 g_flash_pos;
 global uniform vec3 g_flash_dir;
 global uniform vec4 g_flash_cone;    // cos(outer), cos(inner), range, intensity (0 = off)
 global uniform vec3 g_flash_color;
+global uniform float g_texel_density; // texels per metre on every surface
+
+const float ATLAS_PX = 1024.0;
+const float CELL_PX = 256.0;
+const float GUTTER_PX = 8.0;
+const float TEXEL_LEVELS = 22.0;      // posterise to this many steps per channel
+const float BAYER4[16] = float[](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
+	3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+
+// cells = (cell size, gutter) of the atlas grid in pixels: (256, 8) or (128, 4).
+vec3 ps2_texel(sampler2D tex, vec2 uv, vec2 ppm, vec2 cells) {
+	vec2 px = uv * ATLAS_PX;
+	vec2 b = max(ppm / g_texel_density, vec2(1.0));        // atlas pixels per texel
+	vec2 o = floor(px / cells.x) * cells.x + cells.y;      // this cell's corner
+	vec2 idx = floor((px - o) / b);
+	// One texel's average, unless the surface is so far off that the mip chain
+	// should take over (more texels than screen pixels).
+	vec2 dx = dFdx(px);
+	vec2 dy = dFdy(px);
+	float screen_lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6));
+	float lod = clamp(max(log2(max(b.x, b.y)) - 0.5, screen_lod), 0.0, log2(cells.y) + 1.0);
+	float half_fp = 0.5 * exp2(floor(lod + 0.5));
+	vec2 c = clamp(o + (idx + 0.5) * b, o + half_fp, o + (cells.x - 2.0 * cells.y) - half_fp);
+	vec3 col = textureLod(tex, c / ATLAS_PX, lod).rgb;
+	ivec2 bi = ivec2(mod(idx, 4.0));
+	float d = BAYER4[bi.y * 4 + bi.x] / 16.0 - 0.47;
+	return floor(col * TEXEL_LEVELS + 0.5 + d * 0.9) / TEXEL_LEVELS;
+}
 
 float ps2_group_power(float id) {
 	float k = floor(id + 0.5);

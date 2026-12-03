@@ -7,10 +7,13 @@ extends RefCounted
 ## geometry belongs to. bake() adds lamp light by light group and room-level AO:
 ##   COLOR.rgb = main group's lamp light at half scale, COLOR.a = AO
 ##   UV2.x     = main group id, UV2.y = second group id + its light (fraction, half scale)
+##   CUSTOM0.xy = atlas pixels per metre along u and v, so the shader can draw every
+##                surface with the same size of texel (see ps2_texel)
 ## See shaders/ps2_common.gdshaderinc.
 
 const BOUNCE := 0.09      # faked bounce light so undersides aren't pitch black
 const MAX_GROUPS := 8
+const ATLAS_PX := 1024.0
 
 var verts := PackedVector3Array()
 var normals := PackedVector3Array()
@@ -20,6 +23,7 @@ var uv2s := PackedVector2Array()
 var local_ao := PackedFloat32Array()
 var rooms := PackedInt32Array()
 var indices := PackedInt32Array()
+var density := PackedVector2Array()   # atlas px per metre (u, v); zero = work it out at commit
 
 
 func _add(p: Vector3, n: Vector3, uv: Vector2, room := 0) -> int:
@@ -30,12 +34,14 @@ func _add(p: Vector3, n: Vector3, uv: Vector2, room := 0) -> int:
 	uv2s.append(Vector2.ZERO)
 	local_ao.append(1.0)
 	rooms.append(room)
+	density.append(Vector2.ZERO)
 	return verts.size() - 1
 
 
-## Append a mesh surface (Mesh.surface_get_arrays) placed by `xf` (rotation + translation).
-## The surface's UV2.x is its baked per-piece AO.
-func append(arrays: Array, xf: Transform3D, room: int) -> void:
+## Append a mesh surface (Mesh.surface_get_arrays) placed by `xf` (rotation, translation,
+## uniform scale). The surface's UV2.x is its baked per-piece AO. `dens` is its texel
+## density per vertex (KitLibrary works it out once per piece).
+func append(arrays: Array, xf: Transform3D, room: int, dens := PackedVector2Array()) -> void:
 	var src_v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var src_n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var src_uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
@@ -43,6 +49,8 @@ func append(arrays: Array, xf: Transform3D, room: int) -> void:
 	var src_i = arrays[Mesh.ARRAY_INDEX]
 	var base := verts.size()
 	var basis := xf.basis
+	var inv_scale := 1.0 / basis.get_scale().x
+	var has_dens := dens.size() == src_v.size()
 	for i in src_v.size():
 		verts.append(xf * src_v[i])
 		normals.append((basis * src_n[i]).normalized())
@@ -51,6 +59,7 @@ func append(arrays: Array, xf: Transform3D, room: int) -> void:
 		uv2s.append(Vector2.ZERO)
 		local_ao.append(src_ao[i].x if src_ao != null else 1.0)
 		rooms.append(room)
+		density.append(dens[i] * inv_scale if has_dens else Vector2.ZERO)
 	if src_i == null:
 		for i in src_v.size():
 			indices.append(base + i)
@@ -184,6 +193,44 @@ func bake(lamps: Array, ao: Callable, sees: Callable, xf := Transform3D.IDENTITY
 		uv2s[i] = Vector2(best, maxf(second, 0) + b_lum)
 
 
+## Atlas pixels per metre along u and v for every vertex of an indexed triangle list, from
+## each triangle's UV-to-position mapping (averaged where triangles share a vertex; they
+## agree, since a UV island is mapped with one scale). Vertices whose `only` entry is
+## non-zero are left alone.
+static func uv_density(v: PackedVector3Array, uv: PackedVector2Array, idx: PackedInt32Array,
+		only := PackedVector2Array()) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(v.size())
+	var count := PackedInt32Array()
+	count.resize(v.size())
+	var skip := only.size() == v.size()
+	for t in range(0, idx.size() - 2, 3):
+		var a := idx[t]
+		var b := idx[t + 1]
+		var c := idx[t + 2]
+		if skip and only[a] != Vector2.ZERO and only[b] != Vector2.ZERO and only[c] != Vector2.ZERO:
+			continue
+		var e1 := v[b] - v[a]
+		var e2 := v[c] - v[a]
+		var d1 := (uv[b] - uv[a]) * ATLAS_PX
+		var d2 := (uv[c] - uv[a]) * ATLAS_PX
+		var det := d1.x * d2.y - d2.x * d1.y
+		if absf(det) < 1e-5:
+			continue
+		var lu := ((e1 * d2.y - e2 * d1.y) / det).length()
+		var lv := ((e2 * d1.x - e1 * d2.x) / det).length()
+		if lu < 1e-7 or lv < 1e-7:
+			continue
+		var ppm := Vector2(1.0 / lu, 1.0 / lv)
+		for k in [a, b, c]:
+			out[k] += ppm
+			count[k] += 1
+	for i in out.size():
+		if count[i] > 0:
+			out[i] /= float(count[i])
+	return out
+
+
 func is_empty() -> bool:
 	return indices.is_empty()
 
@@ -198,9 +245,23 @@ func commit(material: Material = null, mesh: ArrayMesh = null) -> ArrayMesh:
 	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
+	# Code-built shapes (and anything else without a density yet) get theirs from the mesh.
+	var missing := density.find(Vector2.ZERO) != -1
+	if missing:
+		var filled := uv_density(verts, uvs, indices, density)
+		for i in density.size():
+			if density[i] == Vector2.ZERO:
+				density[i] = filled[i]
+	var custom := PackedFloat32Array()
+	custom.resize(density.size() * 2)
+	for i in density.size():
+		custom[i * 2] = density[i].x
+		custom[i * 2 + 1] = density[i].y
+	arrays[Mesh.ARRAY_CUSTOM0] = custom
 	if mesh == null:
 		mesh = ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+		Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	if material:
 		mesh.surface_set_material(mesh.get_surface_count() - 1, material)
 	return mesh

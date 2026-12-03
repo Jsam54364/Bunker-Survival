@@ -27,15 +27,24 @@ const TYPES := {
 	"collapsed_tunnel": {"name": "Collapsed tunnel", "sizes": [Vector2i(1, 3)], "weight": 1.0, "max": 1},
 }
 const LOOT := {
-	"dormitory": {"items": {"can_food": 3, "water_bottle": 3, "bandage": 2, "pills": 1, "battery": 1}, "count": [1, 3], "container": "footlocker"},
-	"storage": {"items": {"can_food": 4, "water_bottle": 3, "parts": 2, "scrap": 2, "battery": 2, "fuel_can": 1}, "count": [2, 4], "container": "cache_crate"},
-	"med_bay": {"items": {"bandage": 4, "pills": 3, "medkit": 2, "filter_cartridge": 1}, "count": [2, 3], "container": "medbox"},
-	"generator": {"items": {"fuel_can": 3, "battery": 3, "parts": 3, "scrap": 2}, "count": [1, 3], "container": ""},
-	"armory": {"items": {"ammo_box": 4, "filter_cartridge": 2, "battery": 1, "scrap": 1}, "count": [1, 3], "container": "cache_crate"},
-	"flooded_wing": {"items": {"scrap": 3, "can_food": 1, "parts": 1, "filter_cartridge": 1}, "count": [1, 2], "container": ""},
-	"collapsed_tunnel": {"items": {"scrap": 3, "parts": 1}, "count": [0, 2], "container": ""},
-	"corridor": {"items": {"can_food": 2, "scrap": 2, "battery": 1, "bandage": 1}, "count": [0, 1], "container": ""},
+	"dormitory": {"items": {"can_food": 3, "water_bottle": 3, "ration_bar": 2, "bandage": 2, "pills": 1, "battery": 1,
+		"candle": 2, "matches": 2, "rags": 2, "canteen": 1, "light_bulb": 1}, "count": [1, 3], "container": "footlocker"},
+	"storage": {"items": {"can_food": 4, "water_bottle": 3, "preserves_jar": 2, "ration_bar": 2, "parts": 2, "scrap": 2,
+		"battery": 2, "fuel_can": 1, "duct_tape": 2, "rope": 2, "wire_spool": 1, "light_bulb": 2, "fuse": 1, "candle": 1},
+		"count": [2, 4], "container": "cache_crate"},
+	"med_bay": {"items": {"bandage": 4, "pills": 3, "antiseptic": 2, "iodine_tablets": 2, "medkit": 2,
+		"purification_tabs": 1, "filter_cartridge": 1, "rags": 1}, "count": [2, 3], "container": "medbox"},
+	"generator": {"items": {"fuel_can": 3, "battery": 3, "parts": 3, "fuse": 3, "light_bulb": 2, "wire_spool": 2,
+		"wrench": 2, "screwdriver": 2, "duct_tape": 1, "radio_valve": 1, "scrap": 2}, "count": [1, 3], "container": ""},
+	"armory": {"items": {"ammo_box": 4, "filter_cartridge": 2, "gas_mask": 1, "canteen": 2, "ration_bar": 2,
+		"battery": 1, "duct_tape": 1, "rope": 1, "scrap": 1}, "count": [1, 3], "container": "cache_crate"},
+	"flooded_wing": {"items": {"scrap": 3, "can_food": 1, "parts": 1, "filter_cartridge": 1, "rope": 1, "wrench": 1,
+		"preserves_jar": 1}, "count": [1, 2], "container": ""},
+	"collapsed_tunnel": {"items": {"scrap": 3, "parts": 1, "rope": 1, "wrench": 1, "screwdriver": 1}, "count": [0, 2], "container": ""},
+	"corridor": {"items": {"can_food": 2, "scrap": 2, "battery": 1, "bandage": 1, "matches": 1, "candle": 1, "rags": 1},
+		"count": [0, 1], "container": ""},
 }
+
 const KEY_COLORS := ["red", "blue", "green"]
 const CELL := GridLayout.CELL
 const HALF := GridLayout.HALF_WALL
@@ -481,6 +490,8 @@ func _build_layout() -> void:
 	layout = GridLayout.new()
 	for r: Dictionary in rooms:
 		layout.add_room(r.id, r.name, [], r.variant, 0.0, GridLayout.STOREY, r.section)
+		if r.type == "flooded_wing":
+			layout.sunk[r.id] = GridLayout.POOL_DEPTH   # floor sunk, water at doorway level
 	layout.set_cell(Vector2i(0, -1), entrance, 3.0, 6.0)
 	layout.set_cell(Vector2i(0, 0), entrance, 0.0, 6.0, true)
 	layout.set_cell(Vector2i(0, 1), entrance, 0.0, 6.0, true)
@@ -609,6 +620,11 @@ func _keep_walkable(id: int) -> void:
 		_surfaces = _surfaces.filter(func(sf: Dictionary) -> bool: return sf.get("owner") != rec.item)
 
 
+## Floor height of a room (sunken rooms sit below their doorways).
+func _ground(id: int) -> float:
+	return -float(layout.sunk.get(id, 0.0))
+
+
 ## Furniture with its back to a wall. Returns its transform, or null if nothing fitted.
 func _against(rng: RandomNumberGenerator, id: int, piece: String, depth: float, turn := 0.0, tries := 12, register := true) -> Variant:
 	var b := KitLibrary.bounds(piece)
@@ -619,7 +635,7 @@ func _against(rng: RandomNumberGenerator, id: int, piece: String, depth: float, 
 			n += 1
 			if n > tries * 4:
 				return null
-			var xf := layout.wall_frame(s[0], s[1], 0.0) * Transform3D(
+			var xf := layout.wall_frame(s[0], s[1], _ground(id)) * Transform3D(
 				Basis(Vector3.UP, turn), Vector3(along, 0, HALF + depth * 0.5 + 0.01))
 			if layout.can_place(piece, xf * b, id, "floor"):
 				if register:
@@ -652,7 +668,7 @@ func _floor_spot(rng: RandomNumberGenerator, id: int, piece: String, tries := 10
 		var c: Vector2i = cells[rng.randi_range(0, cells.size() - 1)]
 		if layout.cells.has(c) and layout.cells[c].stairs:
 			continue
-		var p := Vector3(c.x * CELL + rng.randf_range(0.45, 1.55), 0.0, c.y * CELL + rng.randf_range(0.45, 1.55))
+		var p := Vector3(c.x * CELL + rng.randf_range(0.45, 1.55), _ground(id), c.y * CELL + rng.randf_range(0.45, 1.55))
 		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)), p)
 		if layout.can_place(piece, xf * b, id, kind):
 			layout.register(piece, xf * b, id, kind)
@@ -779,9 +795,10 @@ func _dress_debris(rng: RandomNumberGenerator, r: Dictionary) -> void:
 	var d: float = r.decay
 	for c: Vector2i in r.cells:
 		if overrides.get("ceiling|%d,%d" % [c.x, c.y], "") == "ceiling_collapsed":
-			var xf: Variant = _floor_spot_at(rng, r.id, "rubble_heap", Vector3(c.x * CELL + 1, 0, c.y * CELL + 1))
+			var g := _ground(r.id)
+			var xf: Variant = _floor_spot_at(rng, r.id, "rubble_heap", Vector3(c.x * CELL + 1, g, c.y * CELL + 1))
 			if xf == null:
-				_floor_spot_at(rng, r.id, "rubble_small", Vector3(c.x * CELL + 1, 0, c.y * CELL + 1))
+				_floor_spot_at(rng, r.id, "rubble_small", Vector3(c.x * CELL + 1, g, c.y * CELL + 1))
 	for i in int(d * 3.0 + rng.randf()):
 		_many_against(rng, r.id, "rubble_small", 0.5, 1, rng.randf_range(0, TAU))
 	if rng.randf() < 0.3 + d * 0.4:
@@ -908,7 +925,7 @@ func _loose(rng: RandomNumberGenerator, id: int, item: String, glint: bool) -> b
 	for i in 16:
 		var k: int = reachable[rng.randi_range(0, reachable.size() - 1)]
 		var p2 := GridLayout.field_point(field, k)
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0, TAU)), Vector3(p2.x, 0, p2.y))
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0, TAU)), Vector3(p2.x, _ground(id), p2.y))
 		if layout.can_place(piece, xf * b, id, "item"):
 			layout.register(piece, xf * b, id, "item")
 			loot.append({"item": item, "xf": xf, "room": id, "glint": glint})

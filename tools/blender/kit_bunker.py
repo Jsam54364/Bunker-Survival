@@ -179,6 +179,9 @@ def piece_stairs():
         p.quad((-w, y1, z1), (w, y1, z1), (w, y1, z0), (-w, y1, z0), "concrete", (0, 1, 0), tread_isl, (0, k * run))
         # Steel nosing, 5 mm proud of the tread and riser so the faces never coincide.
         p.box((0, y1 - 0.015, z0 - 0.025), (2 * w - 0.01, 0.04, 0.06), "steel", skip=("bottom", "left", "right", "back"))
+    # Underside, a plain slope below the steps' inner corners.
+    za, zb = z_start - run, -2.0
+    p.quad((-w, H - 0.2, zb), (w, H - 0.2, zb), (w, 0.0, za), (-w, 0.0, za), "concrete", (0, -0.6, -0.8))
     ang = math.degrees(math.atan2(H, length))
     nrm = (0, math.cos(math.radians(ang)), math.sin(math.radians(ang)))
     mid_z = (z_start - 2.0) / 2
@@ -194,23 +197,67 @@ def piece_pillar():
     return p
 
 
-def piece_pipe_run():
-    p = P("pipe_run", "wall_item")
-    p.tube((-1, 2.6, T + 0.13), (1, 2.6, T + 0.13), 0.07, 8, "steel")
-    p.tube((-1, 2.8, T + 0.3), (1, 2.8, T + 0.3), 0.045, 6, "steel")
+# Wall pipes: a main line (r 7 cm) and a smaller one further out and higher. Runs are
+# built from straight 2 m pieces with an end piece at each end where the pipes bend back
+# into the wall; a lone segment is "pipe_run", which bends into the wall at both ends.
+PIPES = ((2.6, T + 0.13, 0.07, 8, 0.75), (2.8, T + 0.3, 0.045, 6, 0.88))   # y, z, r, sides, elbow x
+
+
+def _pipes(p, left_end, right_end):
+    for y, z, r, sides, ex in PIPES:
+        pts = [(-1.0, y, z), (1.0, y, z)]
+        if left_end:
+            pts = [(-ex, y, T - 0.03), (-ex, y, z), (1.0, y, z)]
+        if right_end:
+            pts = pts[:-1] + [(ex, y, z), (ex, y, T - 0.03)]
+        p.pipe(pts, r, sides, "steel", bend=r * 2.2)
+        for end, on in ((-ex, left_end), (ex, right_end)):
+            if on:   # flange where it meets the wall
+                p.box((end, y, T + 0.012), (r * 2.9, r * 2.9, 0.024), "olive", skip=("back",))
     p.box((0, 2.66, T + 0.17), (0.06, 0.03, 0.34), "olive")
     p.box((0, 2.48, T + 0.13), (0.05, 0.05, 0.03), "olive")
+
+
+def piece_pipe_run():
+    p = P("pipe_run", "wall_item")
+    _pipes(p, True, True)
+    return p
+
+
+def piece_pipe_straight():
+    p = P("pipe_straight", "wall_item")
+    _pipes(p, False, False)
+    return p
+
+
+def piece_pipe_end_l():
+    p = P("pipe_end_l", "wall_item")
+    _pipes(p, True, False)
+    return p
+
+
+def piece_pipe_end_r():
+    p = P("pipe_end_r", "wall_item")
+    _pipes(p, False, True)
     return p
 
 
 def piece_pipe_drop():
+    """A pipe coming out of the wall near the ceiling, down through a valve to a floor
+    flange."""
     p = P("pipe_drop", "wall_item")
-    p.tube((0, 2.6, T + 0.13), (0, 1.32, T + 0.13), 0.05, 8, "steel")
-    p.box((0, 1.22, T + 0.13), (0.18, 0.2, 0.18), "olive")
-    p.tube((0, 1.22, T + 0.22), (0, 1.22, T + 0.3), 0.022, 6, "steel")
-    p.ring((0, 1.22, T + 0.31), (0, 0, 1), 0.12, 0.014, 10, "red", spokes=3)
-    p.tube((0, 1.12, T + 0.13), (0, 0.4, T + 0.13), 0.04, 8, "steel")
-    p.tube((0, 0.4, T + 0.13), (0, 0.0, T + 0.13), 0.06, 8, "steel", caps=False)
+    z = T + 0.13
+    p.pipe([(0, 2.75, T - 0.03), (0, 2.75, z), (0, 1.32, z)], 0.05, 8, "steel", bend=0.12)
+    p.box((0, 2.75, T + 0.012), (0.15, 0.15, 0.024), "olive", skip=("back",))
+    p.box((0, 1.22, z), (0.18, 0.2, 0.18), "olive")
+    p.tube((0, 1.22, z + 0.09), (0, 1.22, z + 0.17), 0.022, 6, "steel")
+    p.ring((0, 1.22, z + 0.18), (0, 0, 1), 0.12, 0.014, 10, "red", spokes=3)
+    p.tube((0, 1.12, z), (0, 0.4, z), 0.04, 8, "steel")
+    p.tube((0, 0.4, z), (0, 0.02, z), 0.06, 8, "steel")
+    p.tube((0, 0.0, z), (0, 0.03, z), 0.1, 10, "olive", caps=True)
+    for y in (2.1, 0.75):   # wall clamps
+        p.box((0, y, (T + z) / 2), (0.05, 0.04, z - T), "olive", skip=("back",))
+        p.tube((-0.06, y, z), (0.06, y, z), 0.055 if y > 1 else 0.065, 8, "olive")
     return p
 
 
@@ -258,16 +305,24 @@ def piece_lamp_ceiling():
 
 
 def piece_lamp_wall():
+    """Wall lamp: plate, arm, a conical shade (narrow end up, open below, painted on both
+    sides) and a wire cage under the bulb."""
     p = P("lamp_wall", "lamp")
     y = 2.25
-    p.box((0, y + 0.05, T + 0.02), (0.12, 0.2, 0.04), "olive")
-    p.tube((0, y + 0.12, T + 0.04), (0, y + 0.12, T + 0.22), 0.015, 5, "olive")
-    p.tube((0, y + 0.13, T + 0.22), (0, y + 0.02, T + 0.22), 0.13, 10, "olive", r2=0.04)
+    c = T + 0.22
+    p.box((0, y + 0.1, T + 0.02), (0.12, 0.2, 0.04), "olive")
+    p.pipe([(0, y + 0.15, T + 0.035), (0, y + 0.15, c - 0.05), (0, y + 0.13, c)], 0.014, 6, "olive", bend=0.04)
+    p.tube((0, y + 0.16, c), (0, y + 0.13, c), 0.04, 10, "olive", caps=True)
+    p.tube((0, y + 0.13, c), (0, y + 0.02, c), 0.04, 10, "olive", r2=0.14, double=True)
+    p.tube((0, y + 0.03, c), (0, y + 0.015, c), 0.142, 10, "olive", double=True)   # rolled rim
+    rim = []
     for i in range(4):
-        a = math.tau * i / 4
-        o = (math.cos(a), 0, math.sin(a))
-        p.tube(vadd((0, y + 0.02, T + 0.22), vmul(o, 0.12)), (0, y - 0.1, T + 0.22), 0.006, 4, "olive")
-    p.anchors["bulb"] = (0, y - 0.02, T + 0.22)
+        a = math.tau * i / 4 + math.pi / 4
+        rim.append((math.cos(a) * 0.13, y + 0.02, c + math.sin(a) * 0.13))
+    for q in rim:
+        p.tube(q, (0, y - 0.12, c), 0.006, 4, "olive")
+    p.tube((0, y - 0.125, c), (0, y - 0.11, c), 0.02, 6, "olive", caps=True)
+    p.anchors["bulb"] = (0, y - 0.02, c)
     return p
 
 
@@ -352,9 +407,14 @@ def piece_bunk():
         p.box((0, y + 0.1, 0), (w - 0.1, 0.13, l - 0.1), "fabric", skip=("bottom",))
         p.box((0, y + 0.21, -(l / 2 - 0.25)), (w - 0.3, 0.09, 0.32), "fabric", skip=("bottom",))
     p.box((0, h - 0.05, -(l / 2 - 0.025)), (w - 0.05, 0.05, 0.04), "olive")
-    for k in range(4):
-        p.tube((w / 2 - 0.02, 0.45 + k * 0.25, 0.25), (w / 2 + 0.03, 0.45 + k * 0.25, 0.25), 0.012, 4, "olive")
-        p.tube((w / 2 + 0.03, 0.45 + k * 0.25, 0.25), (w / 2 + 0.03, 0.45 + k * 0.25, 0.6), 0.012, 4, "olive")
+    # Ladder on the +x side: two rails from the floor, clamped to both side rails.
+    lx = w / 2 + 0.035
+    for z in (0.2, 0.62):
+        p.tube((lx, 0.0, z), (lx, 1.52, z), 0.015, 6, "olive", caps=True)
+        for y in (0.3, 1.2):
+            p.box((w / 2 + 0.012, y, z), (0.05, 0.04, 0.035), "olive")
+    for y in (0.55, 0.8, 1.05, 1.42):
+        p.tube((lx, y, 0.2), (lx, y, 0.62), 0.012, 5, "olive")
     p.solid((0, h / 2, 0), (w, h, l))
     return p
 
@@ -410,9 +470,8 @@ def piece_generator():
     p.quad((0.4, 1.12, -0.079), (0.52, 1.12, -0.079), (0.52, 1.0, -0.079), (0.4, 1.0, -0.079), "decals:0", (0, 0, 1))
     p.quad((0.58, 1.12, -0.079), (0.7, 1.12, -0.079), (0.7, 1.0, -0.079), (0.58, 1.0, -0.079), "decals:0", (0, 0, 1))
     p.quad((-0.12, 0.72, 0.352), (0.12, 0.72, 0.352), (0.12, 0.48, 0.352), (-0.12, 0.48, 0.352), "decals:1", (0, 0, 1))
-    p.tube((-0.1, 0.9, -0.2), (-0.1, 1.4, -0.2), 0.06, 8, "steel")
-    p.tube((-0.1, 1.4, -0.2), (-0.1, 1.55, -0.35), 0.06, 8, "steel")
-    p.tube((-0.1, 1.55, -0.35), (-0.1, 3.0, -0.35), 0.06, 8, "steel")
+    p.pipe([(-0.1, 0.9, -0.2), (-0.1, 1.35, -0.2), (-0.1, 1.6, -0.35), (-0.1, 3.0, -0.35)], 0.06, 8, "steel",
+           bend=0.14, flanges=True)
     p.tube((-0.1, 1.9, -0.35), (-0.1, 2.2, -0.35), 0.085, 8, "rubber", caps=True)
     p.tube((-0.6, 0.2, 0.36), (-0.6, 0.05, 0.6), 0.02, 5, "rubber")
     p.solid((0, 0.55, 0), (1.9, 1.1, 0.9))
@@ -425,8 +484,8 @@ def piece_workbench():
     """Workbench 1.8 x 0.8 m with a pegboard. Origin floor centre; back at z = -0.4."""
     p = P("workbench")
     w, d, y = 1.8, 0.8, 0.9
-    p.box((0, y, 0), (w, 0.06, d), "wood", skip=("bottom",))
-    p.box((0, 0.25, 0), (w - 0.1, 0.03, d - 0.1), "wood", skip=("bottom",))
+    p.box((0, y, 0), (w, 0.06, d), "wood")
+    p.box((0, 0.25, 0), (w - 0.1, 0.03, d - 0.1), "wood")
     for sx in (-1, 1):
         for sz in (-1, 1):
             p.box((sx * (w / 2 - 0.05), (y - 0.03) / 2, sz * (d / 2 - 0.05)), (0.06, y - 0.03, 0.06), "olive", skip=("bottom", "top"))
@@ -447,7 +506,11 @@ def piece_workbench():
 def piece_table():
     p = P("table")
     w, d, y = 1.2, 0.8, 0.74
-    p.box((0, y, 0), (w, 0.05, d), "wood", skip=("bottom",))
+    p.box((0, y, 0), (w, 0.05, d), "wood")
+    for sx in (-1, 1):
+        p.box((sx * (w / 2 - 0.06), y - 0.05, 0), (0.03, 0.05, d - 0.12), "steel")
+    for sz in (-1, 1):
+        p.box((0, y - 0.05, sz * (d / 2 - 0.06)), (w - 0.12, 0.05, 0.03), "steel")
     for sx in (-1, 1):
         for sz in (-1, 1):
             p.box((sx * (w / 2 - 0.06), y / 2, sz * (d / 2 - 0.06)), (0.04, y, 0.04), "steel", skip=("bottom", "top"))
@@ -458,12 +521,12 @@ def piece_table():
 def piece_chair():
     p = P("chair")
     s, y = 0.42, 0.45
-    p.box((0, y, 0), (s, 0.04, s), "wood", skip=("bottom",))
+    p.box((0, y, 0), (s, 0.04, s), "wood")
     for sx in (-1, 1):
         for sz in (-1, 1):
             p.box((sx * (s / 2 - 0.03), y / 2, sz * (s / 2 - 0.03)), (0.03, y, 0.03), "steel", skip=("bottom", "top"))
         p.box((sx * (s / 2 - 0.03), y + 0.02 + 0.21, -(s / 2 - 0.03)), (0.03, 0.42, 0.03), "steel", skip=("bottom",))
-    p.box((0, y + 0.33, -(s / 2 - 0.03)), (s, 0.16, 0.025), "wood", skip=("bottom",))
+    p.box((0, y + 0.33, -(s / 2 - 0.03)), (s, 0.16, 0.025), "wood")
     p.solid((0, y / 2, 0), (s, y, s))
     return p
 
@@ -499,6 +562,42 @@ def piece_air_filter():
     p.box((0.3, y - 0.2, T + d + 0.03), (0.22, 0.12, 0.06), "yellow")
     p.box((0, y + h / 2 + (H - y - h / 2) / 2, T + 0.16), (0.3, H - y - h / 2, 0.3), "steel", skip=("back", "top"))
     p.solid((0, y, T + d / 2), (w, h, d))
+    return p
+
+
+# --------------------------------------------------------------------------- flooded rooms
+
+POOL = 0.6   # a flooded room's floor sits this far below its doorways
+
+
+def piece_pool_wall():
+    """Concrete lining below the walls of a sunken (flooded) room: 2 m wide, POOL high,
+    face at z = +T like a wall. Origin at the sunken floor."""
+    p = P("pool_wall", "wall")
+    p.quad((-1, POOL, T), (1, POOL, T), (1, 0, T), (-1, 0, T), "concrete", (0, 0, 1))
+    p.box((0, POOL - 0.02, T + 0.02), (2.0, 0.04, 0.04), "concrete", skip=("back", "left", "right"))
+    p.solid((0, POOL / 2, 0), (2.0, POOL, 2 * T))
+    return p
+
+
+def piece_pool_steps():
+    """Steps down from a doorway into a sunken room: a threshold under the door, two
+    steps, a ramp for collision. Origin at the sunken floor on the wall line."""
+    p = P("pool_steps", "fixture")
+    w = 1.4
+    rise = POOL / 3
+    p.box((0, POOL / 2, T / 2), (w, POOL, T), "concrete", skip=("bottom", "back"))
+    for k in range(2):
+        top = POOL - (k + 1) * rise
+        z0 = T + k * 0.3
+        p.box((0, top / 2, z0 + 0.15), (w, top, 0.3), "concrete", skip=("bottom", "back"))
+        p.box((0, top - 0.012, z0 + 0.3 - 0.02), (w - 0.01, 0.03, 0.045), "steel", skip=("bottom", "back"))
+    p.solid((0, POOL / 2, T / 2 - 0.02), (w, POOL, T + 0.04))
+    length = 0.95
+    ang = math.degrees(math.atan2(POOL, length))
+    nrm = (0, math.cos(math.radians(ang)), math.sin(math.radians(ang)))
+    mid = (0, POOL / 2 - nrm[1] * 0.1, T + length / 2 - nrm[2] * 0.1)
+    p.solid(mid, (w, 0.2, math.hypot(POOL, length)), (ang, 0, 0))
     return p
 
 
@@ -604,7 +703,8 @@ def piece_card_reader():
 
 PIECES = [
     piece_floor, piece_ceiling, piece_wall, piece_doorway, piece_blast_frame, piece_blast_leaf,
-    piece_blast_wheel, piece_stairs, piece_pillar, piece_pipe_run, piece_pipe_drop, piece_vent,
+    piece_blast_wheel, piece_stairs, piece_pillar, piece_pipe_run, piece_pipe_straight, piece_pipe_end_l,
+    piece_pipe_end_r, piece_pipe_drop, piece_vent, piece_pool_wall, piece_pool_steps,
     piece_cable_tray, piece_lamp_ceiling, piece_lamp_wall, piece_switch_plate, piece_switch_lever,
     piece_fuse_box, piece_shelf, piece_bunk, piece_locker, piece_crate,
     lambda: piece_crate("crate_small", 0.5), piece_drum, piece_generator, piece_workbench,

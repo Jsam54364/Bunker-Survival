@@ -116,6 +116,25 @@ func _wall_item(piece: String, c: Vector2i, side: int, along := 0.0, room := -1,
 	return xf
 
 
+## Wall pipes along consecutive cells of one wall: straight pieces, bending back into the
+## wall at both ends (a single cell gets the standalone "pipe_run").
+func _pipe_line(line: Array, side: int) -> void:
+	if line.size() == 1:
+		_wall_item("pipe_run", line[0], side)
+		return
+	var along := func(c: Vector2i) -> float:
+		var f := layout.wall_frame(c, side)
+		return f.origin.dot(f.basis.x)
+	line.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return along.call(a) < along.call(b))
+	for i in line.size():
+		var piece := "pipe_straight"
+		if i == 0:
+			piece = "pipe_end_l"
+		elif i == line.size() - 1:
+			piece = "pipe_end_r"
+		_wall_item(piece, line[i], side)
+
+
 ## Furniture standing with its back against a wall.
 func _against(piece: String, c: Vector2i, side: int, along: float, depth: float, turn := 0.0) -> void:
 	var room := layout.room_of(c)
@@ -204,8 +223,7 @@ func _common() -> void:
 	_floor_item("crate", r, Vector3(3.7, 0, 5.4))
 	_floor_item("crate_small", r, Vector3(3.7, 0.8, 5.42), 8)
 	_floor_item("crate_small", r, Vector3(7.55, 0, 4.3), -6)
-	for x in [1, 2, 3]:
-		_wall_item("pipe_run", Vector2i(x, 1), N)
+	_pipe_line([Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)], N)
 	_wall_item("vent", Vector2i(1, 1), W)
 	for x in [3.0, 5.0, 7.0]:
 		_asm.add("cable_tray", Transform3D(Basis(), Vector3(x, 3.0, 5.35)), r, _variant(r), false)
@@ -235,8 +253,7 @@ func _generator() -> void:
 	_floor_item("drum", r, Vector3(-0.75, 0, 2.62))
 	_floor_item("drum", r, Vector3(-1.4, 0, 5.5))
 	_wall_item("fuse_box", Vector2i(-1, 1), N)
-	_wall_item("pipe_run", Vector2i(-1, 1), N)
-	_wall_item("pipe_run", Vector2i(0, 1), N)
+	_pipe_line([Vector2i(-1, 1), Vector2i(0, 1)], N)
 	_wall_item("pipe_drop", Vector2i(-1, 2), W)
 	_ceiling_lamp(r, 0.9, 2.9)
 	_switch(Vector2i(0, 1), E, 0.7)

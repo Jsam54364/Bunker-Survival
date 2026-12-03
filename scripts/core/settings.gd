@@ -10,7 +10,11 @@ const DEFAULTS := {
 	"invert_look": false,
 	"show_fps": false,
 	"subtitles": true,         # subtitles and simple hints (pickups, locked doors...)
+	"pixel_size": 0,           # texture pixel size: 0 small, 1 medium, 2 large (see PIXEL_SIZES)
 }
+## Texels per metre on every surface for each pixel-size choice. Small is the default;
+## large is the old, chunkier look.
+const PIXEL_SIZES := [["Small", 80.0], ["Medium", 56.0], ["Large", 40.0]]
 
 var _values: Dictionary = {}
 

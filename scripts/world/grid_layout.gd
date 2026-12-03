@@ -27,7 +27,7 @@ const DOOR_CLEAR_HEIGHT := 2.0  # ...up to head height
 const WALL_ITEM_FLUSH := 0.25   # wall fittings shallower than this don't count as blocking
 ## Long fittings that run the length of a wall high up; other fittings' conduits are
 ## modelled to pass behind them, so they aren't checked against other wall fittings.
-const RUNS := ["pipe_run", "cable_tray"]
+const RUNS := ["pipe_run", "pipe_straight", "pipe_end_l", "pipe_end_r", "cable_tray"]
 const WALK_STEP := 0.1
 const WALK_RADIUS := 0.3
 
@@ -43,6 +43,11 @@ var placed: Array = []  # [{name, box: AABB, room, kind: "floor" | "wall" | "fix
 var _zones_cache: Array = []
 ## Piece swaps for decay: "wall|x,y|side|storey_y" -> piece, "ceiling|x,y" -> piece.
 var wall_overrides := {}
+## Sunken rooms (flooded): room id -> how far its floor sits below its doorways. Walls,
+## doors and everything about the room's shape stay at the normal floor level; only the
+## floor drops, the walls get a concrete lining below it and every way in gets steps.
+var sunk := {}
+const POOL_DEPTH := 0.6   # matches POOL in tools/blender/kit_bunker.py
 
 
 # --------------------------------------------------------------------------- authoring
@@ -95,6 +100,11 @@ func group_of(room: int) -> int:
 
 func floor_of(c: Vector2i) -> float:
 	return cells[c].floor
+
+
+## Where things stand in a cell: its floor, minus the drop if the room is sunken.
+func ground_of(c: Vector2i) -> float:
+	return cells[c].floor - float(sunk.get(room_of(c), 0.0))
 
 
 func ceil_of(c: Vector2i) -> float:
@@ -173,8 +183,11 @@ func build_shell(asm: KitAssembler) -> void:
 		var f: float = cd.floor
 		var h: float = cd.ceil
 		var centre := cell_center(c)
+		var drop: float = sunk.get(room, 0.0)
 		if not cd.stairs:
-			asm.add("floor", Transform3D(Basis(), centre + Vector3(0, f, 0)), room, variant)
+			asm.add("floor", Transform3D(Basis(), centre + Vector3(0, f - drop, 0)), room, variant)
+		if drop > 0.0:
+			_pool_sides(asm, c, room, variant, f - drop)
 		var ceiling: String = wall_overrides.get("ceiling|%d,%d" % [c.x, c.y], "ceiling")
 		asm.add(ceiling, Transform3D(Basis(), centre + Vector3(0, h, 0)), room, variant, false)
 		for side in 4:
@@ -222,6 +235,19 @@ func _build_side(asm: KitAssembler, c: Vector2i, side: int, room: int, variant: 
 			if other >= 0 and other != room:
 				_block(room, other, asm.collision_aabbs(piece, xf))
 		y += STOREY
+
+
+## A sunken cell's sides: concrete lining under every wall, steps under every doorway.
+func _pool_sides(asm: KitAssembler, c: Vector2i, room: int, variant: String, y: float) -> void:
+	for side in 4:
+		var n := c + SIDES[side]
+		if room_of(n) == room:
+			continue
+		var xf := wall_frame(c, side, y)
+		asm.add("pool_wall", xf, room, variant)
+		var e: Variant = edges.get(edge_key(c, n))
+		if e != null and e.type != "blocked" and cells.has(n):
+			asm.add("pool_steps", xf, room, variant)
 
 
 static func _is_covered(spans: Array, y: float) -> bool:
@@ -300,8 +326,9 @@ func validate() -> Array[String]:
 			var why := _outside_room(box, a.room)
 			if why != "":
 				problems.append("%s pokes into %s" % [a.name, why])
+		var zb := _floor_relative(box, a.room, a.kind)
 		for z: Dictionary in zones:
-			if a.kind != "fixture" and (box.intersects(z.box if a.kind == "floor" else z.flush) or box.intersects(z.opening)):
+			if a.kind != "fixture" and (zb.intersects(z.box if a.kind == "floor" else z.flush) or zb.intersects(z.opening)):
 				problems.append("%s blocks the %s" % [a.name, z.label])
 		for j in range(i + 1, placed.size()):
 			var b: Dictionary = placed[j]
@@ -312,6 +339,15 @@ func validate() -> Array[String]:
 			if box.intersects(_shrink(b.box)):
 				problems.append("%s overlaps %s" % [a.name, b.name])
 	return problems
+
+
+## Door zones are measured from the doorway's floor. Furniture and items in a sunken room
+## stand lower, so compare them as if their floor were at doorway level: a low heap of
+## rubble in front of a flooded room's door blocks it just the same.
+func _floor_relative(b: AABB, room: int, kind: String) -> AABB:
+	if (kind == "floor" or kind == "item") and sunk.has(room):
+		return AABB(b.position + Vector3(0, float(sunk[room]), 0), b.size)
+	return b
 
 
 ## Shrink a box a few millimetres so things that merely touch don't count as overlapping.
@@ -359,8 +395,9 @@ func can_place(piece: String, box: AABB, room: int, kind: String) -> bool:
 	var solid := kind == "floor" or kind == "item"
 	if solid and _outside_room(b, room) != "":
 		return false
+	var zb := _floor_relative(b, room, kind)
 	for z: Dictionary in door_zones():
-		if b.intersects(z.box if solid else z.flush) or b.intersects(z.opening):
+		if zb.intersects(z.box if solid else z.flush) or zb.intersects(z.opening):
 			return false
 	for other: Dictionary in placed:
 		if kind == "wall" and other.kind == "wall" and (piece in RUNS or other.piece in RUNS):
@@ -530,7 +567,8 @@ func ao(p: Vector3, n: Vector3, room: int) -> float:
 	if c == null:
 		return 1.0
 	var cd: Dictionary = cells[c]
-	var occ := _plane(p.y - cd.floor, n.y > 0.9) * _plane(cd.ceil - p.y, n.y < -0.9)
+	var ground: float = cd.floor - float(sunk.get(cd.room, 0.0))
+	var occ := _plane(p.y - ground, n.y > 0.9) * _plane(cd.ceil - p.y, n.y < -0.9)
 	var x0: float = c.x * CELL
 	var z0: float = c.y * CELL
 	if _side_blocked(c, N, p):

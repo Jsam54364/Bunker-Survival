@@ -18,7 +18,7 @@ func add(piece: String, xf: Transform3D, room: int, variant := "clean", collide 
 		var key := "%d|%s|%s|%s" % [room, surf.kit, surf.metal, variant]
 		if not _static.has(key):
 			_static[key] = MeshBuilder.new()
-		(_static[key] as MeshBuilder).append(surf.arrays, xf, room)
+		(_static[key] as MeshBuilder).append(surf.arrays, xf, room, surf.density)
 	if collide:
 		add_collision(piece, xf)
 	return xf * KitLibrary.bounds(piece)
@@ -51,7 +51,7 @@ func add_dynamic(piece: String, world_xf: Transform3D, room: int, variant := "cl
 		var key := "%s|%s|%s" % [surf.kit, surf.metal, variant]
 		if not builders.has(key):
 			builders[key] = MeshBuilder.new()
-		(builders[key] as MeshBuilder).append(surf.arrays, Transform3D.IDENTITY, room)
+		(builders[key] as MeshBuilder).append(surf.arrays, Transform3D.IDENTITY, room, surf.density)
 	_dynamic.append({"node": mi, "xf": world_xf, "builders": builders})
 	return mi
 

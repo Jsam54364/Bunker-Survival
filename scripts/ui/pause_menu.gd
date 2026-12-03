@@ -53,6 +53,16 @@ func _ready() -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(left)
 	left.add_child(_toggle("TV filter  (blur + scanlines)", "tv_filter"))
+	var px := Button.new()
+	px.custom_minimum_size.y = 60
+	px.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var px_text := func() -> String:
+		return "Texture pixels:  %s" % Settings.PIXEL_SIZES[int(Settings.get_value("pixel_size"))][0]
+	px.text = px_text.call()
+	px.pressed.connect(func() -> void:
+		Settings.set_value("pixel_size", (int(Settings.get_value("pixel_size")) + 1) % Settings.PIXEL_SIZES.size())
+		px.text = px_text.call())
+	left.add_child(px)
 	left.add_child(_toggle("Invert look up/down", "invert_look"))
 	var sens_row := HBoxContainer.new()
 	sens_row.add_theme_constant_override("separation", 12)
