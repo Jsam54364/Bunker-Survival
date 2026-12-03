@@ -38,6 +38,11 @@ func set_on(value: bool, animate := true) -> void:
 	_pose(animate)
 
 
+## How your hand shapes up when you look at this.
+func hand_pose() -> String:
+	return "point"
+
+
 func interact(_by: Node) -> void:
 	on = not on
 	_pose(true)

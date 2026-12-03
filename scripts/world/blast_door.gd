@@ -1,7 +1,8 @@
 class_name BlastDoor
 extends Node3D
 ## A blast door in its frame. The leaf swings on a hinge at the frame's left edge into the
-## owner's side; the yellow hand-wheel works it (a tap for now, Stage 4 makes it a turn).
+## owner's side; the yellow hand-wheel works it: turn it by circling your finger round it
+## (about one full turn, in as many strokes as you like). A tap only budges it.
 ##   mode "open":  opens and closes freely
 ##   mode "power": needs its light/power group switched on (a breaker somewhere)
 ##   mode "exit":  leads outside; using it asks to leave (exit_requested)
@@ -20,6 +21,14 @@ var leaf_pivot: Node3D
 var leaf: MeshInstance3D
 var wheels: Array = []
 var _tween: Tween
+var _turned := 0.0          # radians turned towards working the door
+var _wheel_at := 0.0        # wheel angle when this turn started
+var _last_turn := 0.0
+var _clock := 0.0
+var _told_no_power := false
+
+const TURN_TO_WORK := TAU * 0.9
+const STALE_TURN := 3.0     # seconds without turning and the progress is forgotten
 
 
 ## xf = the frame's wall frame; other_room < 0 means nothing behind it (no back wheel).
@@ -55,6 +64,65 @@ func setup(asm: KitAssembler, xf: Transform3D, room: int, variant: String, other
 		wheel.door = self
 		leaf.add_child(wheel)
 		wheels.append(wheel)
+
+
+func _process(delta: float) -> void:
+	_clock += delta
+	if _turned != 0.0 and _clock - _last_turn > STALE_TURN and not busy():
+		_turned = 0.0
+
+
+func busy() -> bool:
+	return _tween != null and _tween.is_running()
+
+
+func powered() -> bool:
+	return mode != "power" or (lights != null and lights.is_on(group))
+
+
+## A wheel turned by hand by `amount` radians (either way round counts).
+func turn(amount: float) -> void:
+	if busy():
+		return
+	if _turned == 0.0:
+		_wheel_at = wheels[0].wheel.rotation.z if not wheels.is_empty() else 0.0
+	_last_turn = _clock
+	if not powered():
+		_turned = clampf(_turned + amount, -0.25, 0.25)   # it barely gives
+		_set_wheels(_wheel_at + _turned)
+		if absf(_turned) >= 0.24 and not _told_no_power:
+			_told_no_power = true
+			Hints.say("It won't budge. The door's motor has no power.")
+		return
+	_turned += amount
+	_set_wheels(_wheel_at + _turned)
+	if absf(_turned) >= TURN_TO_WORK:
+		_turned = 0.0
+		Input.vibrate_handheld(30)
+		use()
+
+
+## Finger lifted: an unpowered wheel springs back.
+func end_turn() -> void:
+	if not powered() and _turned != 0.0:
+		for w: BlastWheel in wheels:
+			w.settle(_wheel_at)
+		_turned = 0.0
+
+
+func _set_wheels(angle: float) -> void:
+	for w: BlastWheel in wheels:
+		w.wheel.rotation.z = angle
+
+
+## A tap on the wheel: it moves a little; the hint says how to work it.
+func nudge() -> void:
+	for w: BlastWheel in wheels:
+		w.budge()
+	if not powered():
+		Hints.say("It won't budge. The door's motor has no power.")
+	else:
+		Hints.say("Turn the wheel: circle your finger round it.")
 
 
 func use() -> void:

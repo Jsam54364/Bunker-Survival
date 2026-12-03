@@ -164,14 +164,35 @@ func _run() -> void:
 	p.global_position = Vector3(5.0, 0.05, 1.25)
 	p.face(0.0, -0.42)
 	await _frames(3)
-	check(main.pick(vp_center) is BlastWheel, "the blast door's yellow wheel can be tapped")
+	check(main.pick(vp_center) is BlastWheel, "the blast door's yellow wheel can be reached")
+	await _frames(8)
+	check(main.viewmodel._aim == "grip", "looking at the wheel, your hand gets ready to grip (%s)" % main.viewmodel._aim)
 	var inner: BlastDoor = null
 	for bd: BlastDoor in home.doors:
 		if bd.mode == "open":
 			inner = bd
 	main.pick(vp_center).interact(p)
+	await _seconds(0.5)
+	check(inner != null and not inner.is_open, "a tap only budges the wheel")
+	# Turn it the way the phone does: a finger circling round the wheel.
+	var wheel: BlastWheel = main.pick(vp_center)
+	var vsz: Vector2 = main.get_viewport().get_visible_rect().size
+	var to_canvas := func(v: Vector2) -> Vector2: return v / Vector2(main.world_vp.size) * vsz
+	var wc: Vector2 = to_canvas.call(p.camera.unproject_position(wheel.global_position))
+	var rad := 70.0
+	_touch(4, wc + Vector2(rad, 0), true)
+	await _frames(2)
+	check(main.gesture == wheel, "a touch on the wheel takes hold of it (no look)")
+	var prev := wc + Vector2(rad, 0)
+	for i in range(1, 34):
+		var ang := -TAU * i / 28.0
+		var q := wc + Vector2(cos(ang), sin(ang)) * rad
+		_drag(4, q, q - prev)
+		prev = q
+		await _frames(1)
+	_touch(4, prev, false)
 	await _seconds(2.0)
-	check(inner != null and inner.is_open and absf(inner.leaf_pivot.rotation.y) > 1.4, "the wheel opens the airlock's blast door")
+	check(inner.is_open and absf(inner.leaf_pivot.rotation.y) > 1.4, "circling it about a full turn opens the airlock's blast door")
 
 	# The real touch path, as the phone sends it.
 	check(Engine.max_fps == 60 and Engine.physics_ticks_per_second == 60, "runs at 60 fps with 60 physics ticks")
@@ -211,6 +232,7 @@ func _run() -> void:
 	_touch(2, vis * 0.5, false)
 	await _frames(3)
 
+	await _diegetic(main)
 	await _physics_items(main)
 	await _derelict(main)
 
@@ -249,6 +271,99 @@ func _drag(index: int, pos: Vector2, rel: Vector2) -> void:
 	e.relative = rel
 	e.screen_relative = rel
 	get_viewport().push_input(e, true)
+
+
+## Stage 4: your hands and watch, the gauges, and working things by hand.
+func _diegetic(main: Node) -> void:
+	var p: Player = main.player
+	var home: HomeBunker = main.level
+	var vm: Viewmodel = main.viewmodel
+	var vis: Vector2 = main.get_viewport().get_visible_rect().size
+	var to_canvas := func(v: Vector2) -> Vector2: return v / Vector2(main.world_vp.size) * vis
+	check(vm.get_texture() != null and vm.right.root.visible and not vm.left.root.visible,
+		"your right hand is there, the left is down")
+	var lum := vm.light.r + vm.light.g + vm.light.b
+	check(lum > 0.3, "your hands are lit by the room you're in (%.2f)" % lum)
+	# The watch: a quick tap on the left half raises it, another lowers it.
+	_touch(5, vis * Vector2(0.2, 0.6), true)
+	_touch(5, vis * Vector2(0.2, 0.6), false)
+	await _seconds(0.5)
+	check(vm.watch_up and vm.left.root.visible, "a tap on the left half raises your watch")
+	var m0 := Game.minute_of_day
+	await _seconds(2.0)
+	check(Game.minute_of_day - m0 > 0.8 and Game.minute_of_day - m0 < 1.3, "the clock runs (a game minute every 2 s): %s" % Game.clock_text())
+	check(absf(wrapf(vm._minute.rotation.y + fmod(Game.minute_of_day, 60.0) / 60.0 * TAU, -PI, PI)) < 0.1,
+		"and the watch's minute hand shows it")
+	_touch(5, vis * Vector2(0.2, 0.6), true)
+	_touch(5, vis * Vector2(0.2, 0.6), false)
+	await _seconds(0.6)
+	check(not vm.watch_up and not vm.left.root.visible, "another tap lowers it")
+	# Gauges.
+	var ok := true
+	for k in 4:
+		ok = ok and absf(home.gauges.needle_reading(k) - Systems.reading(Systems.NAMES[k])) < 0.04
+	check(ok, "the panel's needles read fuel %.2f, water %.2f, air %.2f, battery %.2f" % [
+		home.gauges.needle_reading(0), home.gauges.needle_reading(1), home.gauges.needle_reading(2), home.gauges.needle_reading(3)])
+	var blinked := false
+	for i in 40:
+		blinked = blinked or home.gauges._lens[3].material_override != null
+		await _frames(2)
+	check(blinked and home.gauges._lens[0].material_override == null, "the low battery's warning lamp blinks, the others stay dark")
+	# A breaker lever and a container bolt, worked with a finger.
+	p.global_position = Vector3(6.5, 0.05, 5.3)
+	p.face(0.0, -0.25)
+	var asm := KitAssembler.new()
+	var holder := Node3D.new()
+	home.add_child(holder)
+	var brk := Breaker.new()
+	brk.setup(asm, Transform3D(Basis(), Vector3(6.62, 0.0, 4.02)), HomeBunker.Room.COMMON, "clean", HomeBunker.Room.COMMON, home.lights)
+	holder.add_child(brk)
+	var box := LootContainer.new()
+	box.setup(asm, Transform3D(Basis(), Vector3(7.15, 0.0, 4.25)), "footlocker", HomeBunker.Room.COMMON, "clean", {"can_food": 2})
+	holder.add_child(box)
+	asm.build(holder, [], func(_a: Vector3, _b: Vector3, _c: int) -> float: return 1.0, func(_a: int, _b: int) -> Variant: return [])
+	home.lights.set_state(HomeBunker.Room.COMMON, false)
+	await _frames(4)
+	var at: Vector2 = to_canvas.call(brk.grip_point(p.camera))
+	check(at.x > vis.x * 0.5, "(the test breaker is on the right half)")
+	_touch(6, at, true)
+	await _frames(1)
+	check(main.gesture == brk, "a touch on a breaker lever takes hold of it")
+	for i in 30:
+		var next: Vector2 = to_canvas.call(p.camera.unproject_position(brk.global_transform * (
+			Basis(Vector3.RIGHT, brk.lever.rotation.x - 0.15) * Breaker.HANDLE)))
+		_drag(6, next, next - at)
+		at = next
+		await _frames(1)
+		if brk.on:
+			break
+	_touch(6, at, false)
+	await _seconds(0.6)
+	check(brk.on and home.lights.is_on(HomeBunker.Room.COMMON), "dragging the handle up throws it and the lights come on")
+	p.face(0.0, -0.62)
+	await _frames(4)
+	var had: int = Game.carried.get("can_food", 0)
+	at = to_canvas.call(box.grip_point(p.camera))
+	box.interact(p)
+	check(not box.opened, "a tap only rattles a container's bolt")
+	_touch(7, at, true)
+	await _frames(1)
+	check(main.gesture == box, "a touch on a container takes hold of its bolt")
+	var b0: Vector2 = to_canvas.call(p.camera.unproject_position(box.global_transform * box.bolt.position))
+	var b1: Vector2 = to_canvas.call(p.camera.unproject_position(box.global_transform * (box.bolt.position + Vector3(0.012, 0, 0))))
+	for i in 40:
+		var next: Vector2 = at + (b1 - b0)
+		_drag(7, next, next - at)
+		at = next
+		await _frames(1)
+		if box.opened:
+			break
+	_touch(7, at, false)
+	await _seconds(0.5)
+	check(box.opened and Game.carried.get("can_food", 0) == had + 2, "sliding the bolt aside opens it and you take what's inside")
+	Game.carried.erase("can_food")
+	holder.queue_free()
+	await _frames(2)
 
 
 func _spawn_item(parent: Node, id: String, pos: Vector3) -> Pickup:
@@ -379,7 +494,7 @@ func _derelict(main: Node) -> void:
 	if box:
 		var first: String = box.contents.keys()[0]
 		var had: int = Game.carried.get(first, 0)
-		box.interact(p)
+		box.open()
 		check(box.opened and Game.carried.get(first, 0) > had, "opening a container takes what's inside")
 	var locked: SwingDoor = null
 	var power: BlastDoor = null
@@ -398,9 +513,11 @@ func _derelict(main: Node) -> void:
 	if power:
 		power.use()
 		check(not power.is_open, "a powered blast door won't open without power")
+		power.turn(TAU)
+		check(not power.is_open, "nor will its wheel turn")
 		for b: Breaker in d.breaker_nodes:
 			if b.group == power.group:
-				b.interact(p)
+				b.throw()
 		await _seconds(0.7)
 		power.use()
 		check(power.is_open, "throwing its section's breaker lets it open")

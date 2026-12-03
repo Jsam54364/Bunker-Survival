@@ -15,7 +15,9 @@ Every push to `main` builds a debug APK with GitHub Actions.
 
 - **Move:** put your thumb down anywhere on the left half and drag. The stick is invisible, appears where you touch and stays there until you lift your thumb.
 - **Look:** swipe on the right half.
-- **Use things:** tap them. Anything painted **yellow** can be used: light switches, blast-door wheels, door handles, breaker levers, container latches. Loose loot is picked up with a tap too.
+- **Use things:** anything painted **yellow** can be used. Tap light switches, door handles and loose loot; your hand reaches for what you tap. Your hand at the bottom of the screen changes shape when you look at something usable (ready to grip, point or pinch).
+- **Work things by hand:** put your finger on it and drag. **Blast-door wheels:** circle your finger round the wheel (about a full turn, in as many strokes as you like). **Breaker levers:** drag the handle up. **Container bolts:** drag the bolt sideways and the lid springs open. A tap on these only budges them.
+- **Your watch:** tap the left side of the screen to raise your left wrist: the time, the day, and the dosimeter badge on the strap (its film darkens with radiation from Stage 5). Tap again to lower it. The clock runs a game minute every two seconds.
 - **Loose items are physics objects:** walk into them to shove them; **hold a finger** on one to pick it up in your hand (look around and walk while carrying it), lift your finger to drop it, or **flick and lift** to throw it.
 - **Runs:** the blast door at the top of the home stairwell leads to a derelict bunker. Find its logbook (in a strongbox in the deepest room) and leave through the door you came in by; what you carry goes into your stash at home.
 - **Pause / settings:** the faint **II** in the top-right corner, or the back button.
@@ -25,6 +27,10 @@ Every push to `main` builds a debug APK with GitHub Actions.
 - The 3D scene renders into a viewport 448 lines tall (as wide as your screen's shape needs) and is upscaled "sharp bilinear": every pixel stays a crisp block with only its edges smoothed. **TV filter** in settings (off by default) adds a soft composite blur and scanlines.
 - **Pixel-grunge textures, one pixel size everywhere:** atlases are baked from procedural Blender materials and grimed over (dirt patches, film, drips, stains, speckle, scratches; all tiling). In game every surface (walls, furniture, the smallest item, even the water) is drawn on the same world-space texel grid: 80 texels per metre by default. Each vertex carries how many atlas pixels it has per metre (worked out from the mesh when the kit loads), and the shader snaps the lookup to that grid, averages one texel from the mip chain and posterises it with an ordered dither. **Texture pixels** in settings switches between Small (80/m), Medium (56/m) and Large (40/m, the old chunkier look).
 - Lighting is per vertex: lamps and ambient occlusion are baked into vertex colours when a level is built, in 8 switchable light groups (one per room in the home bunker). The flashlight is the only dynamic light and is computed in the shaders. Fog is per vertex in the shader. There are no normal maps: metal uses a sphere-mapped matcap, bright lights get glow sprites and objects get blob shadows.
+
+## Diegetic UI
+
+No HUD. Your arms are skinned low-poly models (17 bones each, about 800-1000 triangles) rendered in their own overlay viewport so they never clip into walls, lit by the light where you stand (the level samples its own lamps) and by your flashlight. Finger poses are blended per bone; the arms bob as you walk, sway against your look and breathe. The watch has real hands (dark steel with luminous paint that shows in the dark), a day window and the dosimeter film. In the generator room, an analogue panel shows generator fuel, water, air and battery, with needles on springs that quiver while the generator runs, and a red warning lamp over each that blinks when its reading is low. (Stage 5 drives these readings; for now they hold steady and the battery reads low.)
 
 ## The bunker kit
 
@@ -47,7 +53,7 @@ Every plan is checked: nothing overlaps or pokes into a wall, every door has a c
 1. [x] Project setup, APK workflow, PS2 render pipeline, touch controller, test room
 2. [x] Blender pipeline and first bunker kit (clean, rusted), hand-built home bunker
 3. [x] Procedural derelict-bunker generator (dressing, decay, loot), seed in settings
-4. [ ] Diegetic UI core: hands, watch, interaction, gauges, physical gestures
+4. [x] Diegetic UI core: hands, watch, interaction, gauges, physical gestures
 5. [ ] Survival stats and bunker machinery
 6. [ ] Backpack, workbench crafting, auto-sketched map, journal, radio
 7. [ ] Surface zones, weather, day/night, threats
@@ -81,6 +87,8 @@ pip install bpy==5.3.0 pillow numpy
 python3 tools/blender/kit_bunker.py        # atlas + pieces (or: atlas / pieces)
 python3 tools/blender/kit_derelict.py      # med bay, armory, rubble, doors, containers
 python3 tools/blender/kit_items.py         # every loot item
+python3 tools/blender/kit_fixtures.py      # gauge panel, needles, warning lamps
+python3 tools/blender/kit_body.py          # your arms (skinned), the watch
 python3 tools/blender/shared_textures.py   # matcap
 ```
 

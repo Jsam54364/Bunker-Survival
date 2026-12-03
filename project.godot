@@ -22,6 +22,7 @@ Settings="*res://scripts/core/settings.gd"
 Rng="*res://scripts/core/rng.gd"
 Game="*res://scripts/core/game.gd"
 Hints="*res://scripts/ui/hints.gd"
+Systems="*res://scripts/core/systems.gd"
 
 [display]
 

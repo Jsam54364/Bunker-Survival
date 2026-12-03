@@ -21,7 +21,11 @@ static func set_fog(color: Color, start: float, end: float) -> void:
 	RenderingServer.global_shader_parameter_set(&"g_fog_range", Vector2(start, end))
 
 
+static var ambient := Color(0.1, 0.1, 0.1)
+
+
 static func set_ambient(color: Color) -> void:
+	ambient = color
 	RenderingServer.global_shader_parameter_set(&"g_ambient", _v3(color))
 
 

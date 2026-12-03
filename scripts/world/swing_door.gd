@@ -54,6 +54,11 @@ func add_lamp(parent: Node3D, frame_xf: Transform3D) -> void:
 	parent.add_child(halo)
 
 
+## How your hand shapes up when you look at this.
+func hand_pose() -> String:
+	return "open"
+
+
 func interact(_by: Node) -> void:
 	if is_open:
 		return

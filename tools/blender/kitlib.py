@@ -33,12 +33,13 @@ class Kit:
     """cells: name -> (column, row, world size (w, h) m, mode "tile"|"fill", metal, fn(nb, r, size)
     or None for drawn sheets). `drawn` maps such names to fn(r, px) -> float sRGB array."""
 
-    def __init__(self, name, cells, drawn=None, grid=4):
+    def __init__(self, name, cells, drawn=None, grid=4, fine=None):
         self.name = name
         self.grid = grid                       # cells per atlas side: 4 (256 px) or 8 (128 px)
         self.cell_px = ATLAS_PX // grid
         self.gutter = GUTTER if grid == 4 else 4
         self.use_px = self.cell_px - 2 * self.gutter
+        self.fine = fine or {}                 # cell -> k: the game draws it with k x finer texels
         self.out = os.path.join(pslib.ROOT, "assets", "kit", name)
         self.cells = cells
         self.names = list(cells)
@@ -99,7 +100,10 @@ class Kit:
         objs = [b[1] for b in built]
         bake_ao(objs)
         manifest = {"version": 1, "kit": self.name, "grid": 2.0, "storey": H, "half_wall": T,
-                    "cell_px": self.cell_px, "gutter_px": self.gutter, "pieces": {}}
+                    "cell_px": self.cell_px, "gutter_px": self.gutter, "pieces": {},
+                    "fine": [{"rect": [self.cells[n][0] * self.cell_px, self.cells[n][1] * self.cell_px,
+                                       (self.cells[n][0] + 1) * self.cell_px, (self.cells[n][1] + 1) * self.cell_px], "k": k}
+                             for n, k in self.fine.items()]}
         for p, obj in built:
             manifest["pieces"][p.name] = manifest_entry(p, obj)
             print(f"  {p.name:16s} {manifest['pieces'][p.name]['tris']:4d} tris")

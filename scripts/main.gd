@@ -5,7 +5,12 @@ extends Node
 ## fade to black.
 ##
 ## The viewport is 448 lines tall and as wide as your screen's shape needs (about 990 on a
-## 20:9 phone), so nothing is squashed or letterboxed.
+## 20:9 phone), so nothing is squashed or letterboxed. Your arms render in a second,
+## transparent viewport of the same size (Viewmodel) that the post filter lays on top.
+##
+## Touch: taps use things (your hand reaches for them), a touch that starts on a lever,
+## wheel or bolt works it by hand (a gesture), holding a finger on a loose item picks it
+## up, and a tap on the left half raises your watch.
 
 const SOURCE_HEIGHT := 448
 const INTERACT_RANGE := 2.6
@@ -22,6 +27,7 @@ var pause_button: Button
 var fps_label: Label
 var level: Node3D        # HomeBunker or DerelictBunker
 var player: Player
+var viewmodel: Viewmodel
 var fade: ColorRect
 
 var _pending_taps: Array[Vector2] = []
@@ -30,6 +36,9 @@ var _release_pending := false
 var _pending_release := Vector2.ZERO
 var held: Pickup = null   # the item in your hand, if any
 var texel_density := 80.0 # texels per metre on every surface (the pixel-size setting)
+var gesture: Object = null   # what your finger is working right now (lever, wheel, bolt)
+var _aim_tick := 0
+var _light_t := 0.0
 var _travelling := false
 
 
@@ -68,7 +77,15 @@ func _ready() -> void:
 	add_child(ui)
 	controls = TouchControls.new()
 	controls.process_mode = Node.PROCESS_MODE_PAUSABLE
-	controls.look.connect(func(d: Vector2) -> void: player.look(d))
+	controls.look.connect(func(d: Vector2) -> void:
+		player.look(d)
+		viewmodel.look_kick(d))
+	controls.claim = _claim_gesture
+	controls.gesture_move.connect(_on_gesture_move)
+	controls.gesture_end.connect(_on_gesture_end)
+	controls.left_tap.connect(func(_pos: Vector2) -> void:
+		if not get_tree().paused and not _travelling:
+			viewmodel.set_watch(not viewmodel.watch_up))
 	controls.tap.connect(_on_tap)
 	controls.hold.connect(func(pos: Vector2) -> void: _pending_holds.append(to_viewport(pos)))
 	controls.hold_released.connect(_on_hold_released)
@@ -116,10 +133,18 @@ func _ready() -> void:
 	player = Player.new()
 	player.name = "Player"
 	world_vp.add_child(player)
+	viewmodel = Viewmodel.new()
+	viewmodel.name = "Hands"
+	viewmodel.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(viewmodel)
+	viewmodel.setup(player)
+	post.set_shader_parameter(&"hands_tex", viewmodel.get_texture())
 	_load_level("home")
 
 	Settings.changed.connect(_apply_settings)
 	_apply_settings("")
+	get_tree().create_timer(2.5, false).timeout.connect(func() -> void:
+		Hints.say("Tap the left side of the screen to check your watch.\nLevers, wheels and bolts: put your finger on them and drag.", 6.0))
 	get_viewport().size_changed.connect(_on_resize)
 	_on_resize()
 
@@ -152,6 +177,9 @@ func travel(destination: String) -> void:
 	_travelling = true
 	controls.release_all()
 	held = null
+	gesture = null
+	viewmodel.unfollow()
+	viewmodel.set_watch(false)
 	var tw := create_tween()
 	tw.tween_property(fade, "color:a", 1.0, 0.45)
 	await tw.finished
@@ -196,6 +224,11 @@ func _process(delta: float) -> void:
 	if fps_label.visible:
 		fps_label.text = "%d fps  ·  %d tris  ·  %d draws" % [Engine.get_frames_per_second(), int(level.get("triangle_total")),
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)]
+	_light_t -= delta
+	if _light_t <= 0.0 and level and level.has_method("light_at"):
+		_light_t = 0.12
+		var l: Color = level.light_at(player.camera.global_position)
+		viewmodel.light = viewmodel.light.lerp(l, 0.5)
 	var idle := (Time.get_ticks_msec() - controls.last_touch_msec) / 1000.0
 	var target_alpha := 0.55 if idle < 3.0 else 0.18
 	pause_button.modulate.a = move_toward(pause_button.modulate.a, target_alpha, delta * 1.5)
@@ -235,13 +268,73 @@ func _physics_process(_delta: float) -> void:
 	if held and not held.carry(player.camera.global_transform * HAND):
 		held.release()
 		held = null
+	if held:
+		var c := held.world_center()
+		var local := player.camera.global_transform.affine_inverse() * c
+		viewmodel.follow(player.camera.unproject_position(c), held.hand_pose(), maxf(-local.z, 0.25))
+	elif gesture == null:
+		viewmodel.unfollow()
+	_aim_tick += 1
+	if _aim_tick % 4 == 0:
+		viewmodel.aim(pose_of(pick(Vector2(world_vp.size) * 0.5)))
 	var taps := _pending_taps.duplicate()
 	_pending_taps.clear()
 	for p in taps:
 		var target := pick(p)
 		if target:
+			viewmodel.reach(p, pose_of(target))
 			target.interact(player)
 			Input.vibrate_handheld(18)
+
+
+## The hand shape for something usable ("" for nothing).
+func pose_of(target: Object) -> String:
+	if target == null:
+		return ""
+	return target.hand_pose() if target.has_method("hand_pose") else "point"
+
+
+# ---------------------------------------------------------------------------- gestures
+
+## A right-half touch is starting: if it lands on something worked by hand, it's a gesture.
+func _claim_gesture(pos: Vector2) -> bool:
+	if get_tree().paused or _travelling or held:
+		return false
+	var vp := to_viewport(pos)
+	var target := pick(vp)
+	if target == null or not target.has_method("gesture_begin"):
+		return false
+	if not target.gesture_begin(player.camera, vp):
+		return false
+	gesture = target
+	viewmodel.set_watch(false)
+	_grip(vp)
+	return true
+
+
+func _on_gesture_move(pos: Vector2) -> void:
+	if gesture == null or not is_instance_valid(gesture):
+		return
+	var vp := to_viewport(pos)
+	gesture.gesture_move(player.camera, vp)
+	_grip(vp)
+
+
+func _on_gesture_end(pos: Vector2, moved: bool) -> void:
+	if gesture != null and is_instance_valid(gesture):
+		gesture.gesture_end(player.camera, to_viewport(pos), moved)
+		if not moved:
+			gesture.interact(player)   # just a tap: it budges and the hint says how it works
+	gesture = null
+	viewmodel.unfollow()
+
+
+## Keep the hand on whatever the finger is working.
+func _grip(vp: Vector2) -> void:
+	var at := vp
+	if gesture.has_method("grip_point"):
+		at = gesture.grip_point(player.camera)
+	viewmodel.follow(at, "grip")
 
 
 ## Let go of the held item: a fast flick throws it where you're looking, harder the faster

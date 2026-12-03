@@ -142,6 +142,12 @@ func release(throw := Vector3.ZERO) -> void:
 		angular_velocity = Vector3(randf_range(-6, 6), randf_range(-3, 3), randf_range(-6, 6))
 
 
+## How your hand shapes up when you look at this: a pinch for small things, both
+## hands' worth of grip for heavy ones.
+func hand_pose() -> String:
+	return "carry" if mass > 1.2 else "pinch"
+
+
 func interact(_by: Node) -> void:
 	Game.add_item(item_id)
 	var info: Dictionary = Items.DB.get(item_id, {})

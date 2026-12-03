@@ -231,6 +231,36 @@ static func uv_density(v: PackedVector3Array, uv: PackedVector2Array, idx: Packe
 	return out
 
 
+## Light arriving at a point (not a surface): ambient plus every lamp that reaches the
+## room, with the same falloff as the bake, scaled by its group's power right now. For
+## things that move, like your hands.
+static func light_probe(lamps: Array, p: Vector3, room: int, sees: Callable, lights: LightGroups) -> Color:
+	var total := PS2.ambient
+	if room < 0:
+		return total
+	for lamp: Dictionary in lamps:
+		var occ: Variant = sees.call(lamp.room, room)
+		if occ == null:
+			continue
+		var lpos: Vector3 = lamp.pos
+		var lrange: float = lamp.range
+		var d2 := p.distance_squared_to(lpos)
+		if d2 >= lrange * lrange:
+			continue
+		var blocked := false
+		for box: AABB in occ:
+			if box.intersects_segment(p, lpos) != null:
+				blocked = true
+				break
+		if blocked:
+			continue
+		var fall := 1.0 - sqrt(d2) / lrange
+		var amount: float = float(lamp.energy) * fall * fall * (0.8 / (1.0 + 0.08 * d2) + BOUNCE)
+		var power := lights.power_of(lamp.group) if lights else 1.0
+		total += (lamp.color as Color) * amount * power
+	return total
+
+
 func is_empty() -> bool:
 	return indices.is_empty()
 

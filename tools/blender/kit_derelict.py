@@ -254,17 +254,32 @@ def container(name, size, body_cell, label=None, trim="gunmetal"):
                   (-0.09, h * 0.25, d / 2 + 0.002), label, (0, 0, 1))
     body.solid((0, h / 2, 0), (w, h, d))
     body.anchors["lid"] = (0, h, -d / 2)
+    # Slide bolt: two keepers on the body; the yellow bolt (its own piece) runs through
+    # them and through the hasp hanging from the lid. Slide it right and the lid is free.
+    by, bz = h - 0.035, d / 2 + 0.022
+    for kx in (-0.062, 0.018):
+        body.box((kx, by, d / 2 + 0.013), (0.02, 0.034, 0.026), trim, skip=("back",))
+    body.anchors["bolt"] = (-0.02, by, bz)
     lid = P(name + "_lid", "dynamic")
     lh = 0.06
     lid.box((0, lh / 2, d / 2 + 0.005), (w + 0.02, lh, d + 0.02), body_cell, skip=())
-    lid.box((0, -0.03, d + 0.02), (0.08, 0.07, 0.025), "yellow")
+    lid.box((-0.035, -0.022, d + 0.017), (0.03, 0.05, 0.006), trim)        # hasp plate
+    lid.box((-0.035, -0.052, d + 0.028), (0.03, 0.01, 0.022), trim)        # its loop
     return [lambda: body, lambda: lid]
+
+
+def piece_slide_bolt():
+    """The bolt on a container: a rod along x with a knob; origin at the rod's centre."""
+    p = P("slide_bolt", "dynamic")
+    p.tube((-0.05, 0, 0), (0.05, 0, 0), 0.0085, 6, "yellow", caps=True)
+    p.tube((0.03, 0, 0), (0.03, 0.032, 0.0), 0.0075, 6, "yellow", caps=True)
+    return p
 
 
 PIECES = [
     piece_cot, piece_med_cabinet, piece_iv_stand, piece_med_cart, piece_weapon_rack, piece_ammo_crate,
     piece_rubble_doorway, piece_rubble_small, piece_rubble_heap, piece_beam_fallen, piece_papers,
-    piece_door_leaf,
+    piece_door_leaf, piece_slide_bolt,
     *container("footlocker", (0.8, 0.36, 0.42), "armory"),
     *container("cache_crate", (0.7, 0.42, 0.45), "armory", trim="gunmetal"),
     *container("medbox", (0.5, 0.28, 0.32), "enamel", label="labels:0"),

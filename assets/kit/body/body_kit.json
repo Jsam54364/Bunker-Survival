@@ -1,0 +1,82 @@
+{
+ "cell_px": 128,
+ "gutter_px": 4,
+ "fine": [
+  {
+   "rect": [
+    768,
+    0,
+    896,
+    128
+   ],
+   "k": 10.0
+  },
+  {
+   "rect": [
+    896,
+    0,
+    1024,
+    128
+   ],
+   "k": 5.0
+  }
+ ],
+ "arms": {
+  "r": {
+   "tris": 784,
+   "bones": [
+    "forearm",
+    "hand",
+    "thumb_1",
+    "thumb_2",
+    "thumb_3",
+    "index_1",
+    "index_2",
+    "index_3",
+    "middle_1",
+    "middle_2",
+    "middle_3",
+    "ring_1",
+    "ring_2",
+    "ring_3",
+    "pinky_1",
+    "pinky_2",
+    "pinky_3"
+   ]
+  },
+  "l": {
+   "tris": 976,
+   "bones": [
+    "forearm",
+    "hand",
+    "thumb_1",
+    "thumb_2",
+    "thumb_3",
+    "index_1",
+    "index_2",
+    "index_3",
+    "middle_1",
+    "middle_2",
+    "middle_3",
+    "ring_1",
+    "ring_2",
+    "ring_3",
+    "pinky_1",
+    "pinky_2",
+    "pinky_3"
+   ],
+   "watch_centre": [
+    0.0,
+    0.0342,
+    -0.232
+   ],
+   "watch_radius": 0.0168,
+   "badge_window": [
+    0.0,
+    0.0307,
+    -0.1966
+   ],
+   "badge_window_radius": 0.0044
+  }
+ }
+}

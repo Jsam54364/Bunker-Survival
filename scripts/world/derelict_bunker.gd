@@ -36,6 +36,12 @@ func _init(seed_value := 0) -> void:
 	seed = seed_value
 
 
+## Light where you stand, for your hands.
+func light_at(p: Vector3) -> Color:
+	var room := layout.room_of(Vector2i(floori(p.x / GridLayout.CELL), floori(p.z / GridLayout.CELL)))
+	return MeshBuilder.light_probe(_lamps, p, room, layout.sees, lights)
+
+
 func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
 	plan = DerelictGenerator.new().generate(seed)

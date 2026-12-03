@@ -38,6 +38,11 @@ func _ready() -> void:
 	_push()
 
 
+## A group's brightness right now (what the shaders get), times the master supply.
+func power_of(group: int) -> float:
+	return _power[group] * master
+
+
 func register(group: int, bulb: ShaderMaterial, halo: ShaderMaterial, glow := 1.0) -> void:
 	_lamps.append({"group": group, "bulb": bulb, "halo": halo, "glow": glow})
 

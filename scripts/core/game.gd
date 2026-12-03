@@ -1,6 +1,9 @@
 extends Node
-## Run state (autoload "Game"): where you are, the derelict's seed, what you carry.
-## Stage 6 turns the carried items into the backpack; Stage 8 saves all of this.
+## Run state (autoload "Game"): where you are, the derelict's seed, what you carry, and
+## the clock. Stage 6 turns the carried items into the backpack; Stage 8 saves all of this.
+##
+## The clock runs while the game isn't paused: one game minute every two real seconds,
+## so a day is 48 real minutes. You start on day 1 just before seven in the morning.
 
 signal inventory_changed
 signal objective_found
@@ -13,6 +16,9 @@ var stash := {}                 # item id -> count, kept at home
 var carried := {}               # picked up on this run
 var keys := {}                  # keycard colour -> true, this run only
 var objective_done := false
+var day := 1
+var minute_of_day := 6.0 * 60.0 + 40.0   # 06:40
+const MINUTES_PER_SECOND := 0.5
 
 
 ## The seed the next derelict will use.
@@ -68,3 +74,19 @@ func add_item(id: String, count := 1) -> void:
 
 func has_key(color: String) -> bool:
 	return keys.has(color)
+
+
+func _process(delta: float) -> void:
+	minute_of_day += delta * MINUTES_PER_SECOND
+	while minute_of_day >= 1440.0:
+		minute_of_day -= 1440.0
+		day += 1
+
+
+## Minutes since midnight (for the watch hands).
+func clock_minutes() -> float:
+	return minute_of_day
+
+
+func clock_text() -> String:
+	return "day %d, %02d:%02d" % [day, int(minute_of_day / 60.0), int(fmod(minute_of_day, 60.0))]

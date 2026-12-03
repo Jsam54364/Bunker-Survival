@@ -33,6 +33,7 @@ var switches := {}       # light group -> LightSwitch
 var wheels: Array = []   # BlastWheel
 var doors: Array = []    # BlastDoor: [0] airlock <-> stairwell, [1] the exit on the landing
 var lights: LightGroups
+var gauges: GaugePanel
 var layout: GridLayout
 
 var _asm: KitAssembler
@@ -40,6 +41,12 @@ var _lamps: Array = []
 
 
 var build_msec := 0
+
+
+## Light where you stand, for your hands.
+func light_at(p: Vector3) -> Color:
+	var room := layout.room_of(Vector2i(floori(p.x / GridLayout.CELL), floori(p.z / GridLayout.CELL)))
+	return MeshBuilder.light_probe(_lamps, p, room, layout.sees, lights)
 
 
 func _ready() -> void:
@@ -255,6 +262,11 @@ func _generator() -> void:
 	_wall_item("fuse_box", Vector2i(-1, 1), N)
 	_pipe_line([Vector2i(-1, 1), Vector2i(0, 1)], N)
 	_wall_item("pipe_drop", Vector2i(-1, 2), W)
+	var panel_xf := _wall_item("gauge_panel", Vector2i(0, 2), S, 0.62)
+	gauges = GaugePanel.new()
+	gauges.name = "Gauges"
+	gauges.setup(_asm, panel_xf, r, _variant(r))
+	add_child(gauges)
 	_ceiling_lamp(r, 0.9, 2.9)
 	_switch(Vector2i(0, 1), E, 0.7)
 

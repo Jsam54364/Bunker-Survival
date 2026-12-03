@@ -4,7 +4,7 @@ class_name KitLibrary
 ## unique across kits. Each kit has one atlas per condition variant (clean, rusted,
 ## water); a piece changes condition just by its material.
 
-const KITS := ["bunker", "derelict", "items"]
+const KITS := ["bunker", "derelict", "items", "fixtures"]
 const VARIANTS := ["clean", "rusted", "water"]
 const METAL_SHINE := 0.34
 
@@ -23,6 +23,7 @@ static func ensure_loaded() -> void:
 		var base := "res://assets/kit/%s/%s_kit" % [kit, kit]
 		var json: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(base + ".json"))
 		_cells[kit] = Vector2(json.get("cell_px", 256), json.get("gutter_px", 8))
+		var fine: Array = json.get("fine", [])
 		var root: Node = (load(base + ".glb") as PackedScene).instantiate()
 		for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 			var name := String(mi.name)
@@ -30,11 +31,13 @@ static func ensure_loaded() -> void:
 			for s in mi.mesh.get_surface_count():
 				var mat := mi.mesh.surface_get_material(s)
 				var arrays := mi.mesh.surface_get_arrays(s)
+				var dens := MeshBuilder.uv_density(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_TEX_UV], arrays[Mesh.ARRAY_INDEX])
+				fine_detail(dens, arrays[Mesh.ARRAY_TEX_UV], fine)
 				surfaces.append({
 					"metal": mat != null and mat.resource_name == "kit_metal",
 					"kit": kit,
 					"arrays": arrays,
-					"density": MeshBuilder.uv_density(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_TEX_UV], arrays[Mesh.ARRAY_INDEX]),
+					"density": dens,
 				})
 			_pieces[name] = surfaces
 			_kit_of[name] = kit
@@ -79,6 +82,21 @@ static func anchor(piece: String, key: String) -> Vector3:
 static func bounds(piece: String) -> AABB:
 	var b: Array = meta(piece).get("bounds", [0, 0, 0, 0, 0, 0])
 	return AABB(Vector3(b[0], b[1], b[2]), Vector3(b[3], b[4], b[5]))
+
+
+## Instrument faces (dials, the watch) are drawn with finer texels than the world so they
+## can be read: the kit lists their atlas cells with a factor k, and their density is
+## divided by it (the shader then makes k x as many texels per metre there).
+static func fine_detail(dens: PackedVector2Array, uv: PackedVector2Array, fine: Array) -> void:
+	if fine.is_empty():
+		return
+	for i in dens.size():
+		var px := uv[i] * MeshBuilder.ATLAS_PX
+		for f: Dictionary in fine:
+			var r: Array = f.rect
+			if px.x >= r[0] and px.x <= r[2] and px.y >= r[1] and px.y <= r[3]:
+				dens[i] /= float(f.k)
+				break
 
 
 static func atlas(kit: String, variant: String) -> Texture2D:
