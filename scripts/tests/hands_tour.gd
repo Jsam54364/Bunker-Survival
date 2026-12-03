@@ -17,6 +17,9 @@ func _ready() -> void:
 	var vm: Viewmodel = main.viewmodel
 	_place(Vector3(7.4, 0.05, 5.5), deg_to_rad(90.0), -0.08)
 	await _shot("01_rest")
+	if OS.get_cmdline_user_args().has("rest"):
+		get_tree().quit()
+		return
 	for pose in ["ready", "point", "grip", "pinch", "open", "carry", "fist"]:
 		vm.test_vp = Vector2(main.world_vp.size) * Vector2(0.6, 0.58)
 		vm.test_pose = pose

@@ -54,6 +54,11 @@ func add_lamp(parent: Node3D, frame_xf: Transform3D) -> void:
 	parent.add_child(halo)
 
 
+## Whether you can see past it (RoomCuller): open or swinging.
+func see_through() -> bool:
+	return is_open or (_tween != null and _tween.is_running())
+
+
 ## How your hand shapes up when you look at this.
 func hand_pose() -> String:
 	return "open"

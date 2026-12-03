@@ -4,18 +4,18 @@
  "fine": [
   {
    "rect": [
-    768,
+    384,
     0,
-    896,
+    512,
     128
    ],
    "k": 10.0
   },
   {
    "rect": [
-    896,
+    512,
     0,
-    1024,
+    640,
     128
    ],
    "k": 5.0
@@ -23,29 +23,7 @@
  ],
  "arms": {
   "r": {
-   "tris": 784,
-   "bones": [
-    "forearm",
-    "hand",
-    "thumb_1",
-    "thumb_2",
-    "thumb_3",
-    "index_1",
-    "index_2",
-    "index_3",
-    "middle_1",
-    "middle_2",
-    "middle_3",
-    "ring_1",
-    "ring_2",
-    "ring_3",
-    "pinky_1",
-    "pinky_2",
-    "pinky_3"
-   ]
-  },
-  "l": {
-   "tris": 976,
+   "tris": 1396,
    "bones": [
     "forearm",
     "hand",
@@ -65,18 +43,58 @@
     "pinky_2",
     "pinky_3"
    ],
+   "palm": [
+    -0.004,
+    0.0,
+    -0.302
+   ]
+  },
+  "l": {
+   "tris": 1596,
+   "bones": [
+    "forearm",
+    "hand",
+    "thumb_1",
+    "thumb_2",
+    "thumb_3",
+    "index_1",
+    "index_2",
+    "index_3",
+    "middle_1",
+    "middle_2",
+    "middle_3",
+    "ring_1",
+    "ring_2",
+    "ring_3",
+    "pinky_1",
+    "pinky_2",
+    "pinky_3"
+   ],
+   "palm": [
+    0.004,
+    0.0,
+    -0.302
+   ],
    "watch_centre": [
     0.0,
-    0.0342,
-    -0.232
+    0.03633,
+    -0.228
    ],
    "watch_radius": 0.0168,
    "badge_window": [
     0.0,
-    0.0307,
-    -0.1966
+    0.03421,
+    -0.1906
    ],
    "badge_window_radius": 0.0044
+  }
+ },
+ "skin": {
+  "px": 512,
+  "density": {
+   "hand": 1419.1,
+   "forearm": 780.5,
+   "sleeve": 638.6
   }
  }
 }

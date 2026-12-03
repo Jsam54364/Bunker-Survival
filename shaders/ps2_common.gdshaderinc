@@ -59,6 +59,22 @@ vec3 ps2_texel(sampler2D tex, vec2 uv, vec2 ppm, vec2 cells) {
 	return floor(col * TEXEL_LEVELS + 0.5 + d * 0.9) / TEXEL_LEVELS;
 }
 
+// The same for a texture of its own, mapped once (`size` pixels square): the grid starts
+// at its corner and the islands are padded, so there are no cells to stay inside.
+vec3 ps2_texel_free(sampler2D tex, vec2 uv, vec2 ppm, float size) {
+	vec2 px = uv * size;
+	vec2 b = max(ppm / g_texel_density, vec2(1.0));
+	vec2 idx = floor(px / b);
+	vec2 dx = dFdx(px);
+	vec2 dy = dFdy(px);
+	float screen_lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6));
+	float lod = clamp(max(log2(max(b.x, b.y)) - 0.5, screen_lod), 0.0, 3.0);
+	vec3 col = textureLod(tex, (idx + 0.5) * b / size, lod).rgb;
+	ivec2 bi = ivec2(mod(idx, 4.0));
+	float d = BAYER4[bi.y * 4 + bi.x] / 16.0 - 0.47;
+	return floor(col * TEXEL_LEVELS + 0.5 + d * 0.9) / TEXEL_LEVELS;
+}
+
 float ps2_group_power(float id) {
 	float k = floor(id + 0.5);
 	vec4 v = k < 3.5 ? g_group_power_a : g_group_power_b;

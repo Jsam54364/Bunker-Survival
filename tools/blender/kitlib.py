@@ -601,7 +601,7 @@ def to_object(kit, p, mats):
     return obj
 
 
-def bake_ao(objs):
+def bake_ao(objs, distance=0.45):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
@@ -609,7 +609,7 @@ def bake_ao(objs):
     sc.render.bake.target = "VERTEX_COLORS"
     world = sc.world or bpy.data.worlds.new("w")
     sc.world = world
-    world.light_settings.distance = 0.45
+    world.light_settings.distance = distance
     for obj in objs:
         me = obj.data
         col = me.color_attributes.new("AO", "FLOAT_COLOR", "CORNER")

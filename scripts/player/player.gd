@@ -56,7 +56,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.name = "Camera"
 	camera.fov = 58.0
-	camera.near = 0.05
+	camera.near = 0.05   # shaders/viewmodel.gdshaderinc (VM_NEAR) squeezes your arms just past this
 	camera.far = 40.0
 	head.add_child(camera)
 	camera.make_current()

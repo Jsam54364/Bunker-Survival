@@ -16,7 +16,13 @@ static func _v3(c: Color) -> Vector3:
 	return Vector3(l.r, l.g, l.b)
 
 
+## Where the fog is total: nothing past it can be seen, so the camera's far plane goes
+## there too (main.gd) and anything beyond is never drawn.
+static var fog_end := 40.0
+
+
 static func set_fog(color: Color, start: float, end: float) -> void:
+	fog_end = end
 	RenderingServer.global_shader_parameter_set(&"g_fog_color", _v3(color))
 	RenderingServer.global_shader_parameter_set(&"g_fog_range", Vector2(start, end))
 

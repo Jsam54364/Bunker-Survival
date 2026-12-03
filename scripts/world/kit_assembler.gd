@@ -66,6 +66,7 @@ func build(parent: Node3D, lamps: Array, ao: Callable, sees: Callable) -> void:
 		mi.name = "Room%s_%s_%s_%s" % [parts[0], parts[1], "metal" if parts[2] == "true" else "matte", parts[3]]
 		mi.mesh = mb.commit(KitLibrary.material(parts[1], parts[2] == "true", parts[3]))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.set_meta("room", int(parts[0]))   # for RoomCuller
 		parent.add_child(mi)
 		triangles += mb.triangle_count()
 		draw_calls += 1

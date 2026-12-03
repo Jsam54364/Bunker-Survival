@@ -1,17 +1,20 @@
-"""First-person arms: the right and left forearm, hand and fingers, skinned to a small
-skeleton so the game can pose them (grip, point, pinch, reach...), and the wristwatch on the
-left wrist with a dosimeter badge on a second strap.
+"""First-person arms: the right and left arm from the rolled-up sleeve to the fingertips,
+skinned to a small skeleton so the game can pose them (grip, point, pinch, reach...), and the
+wristwatch on the left wrist with a dosimeter badge on a second strap.
 
     python3 tools/blender/kit_body.py            # atlas + arms
     python3 tools/blender/kit_body.py arms
 
-Writes assets/kit/body/: kit_body_{clean,rusted,water}.png (8 x 8 cells of 128 px; only
-the clean one is used), body_arms.glb (two armatures, rig_r and rig_l, each with its arm
-mesh) and body_kit.json (atlas grid, bone list, watch and badge placement).
+The skin is one connected surface (arms_mesh.py: a quad cage smoothed by subdivision) with
+its own hand-painted texture (arms_paint.py), shared by both arms; the watch uses the body
+atlas. Writes assets/kit/body/: body_skin.png (512 px, painted skin and sleeve),
+kit_body_{clean,rusted,water}.png (8 x 8 cells of 128 px; only the clean one is used),
+body_arms.glb (two armatures, rig_r and rig_l, each with its arm mesh) and body_kit.json
+(atlas grid, bone list, palm, watch and badge placement, skin texel density).
 
 Arm space (Godot axes): elbow at the origin, the arm points along -z with the palm down
 (-y), so the back of the hand faces +y. The right hand's thumb is on -x; the left arm is
-the mirror image (thumb on +x). About 1.2k triangles per arm.
+the mirror image (thumb on +x).
 """
 import json
 import math
@@ -20,8 +23,12 @@ import sys
 
 import bpy
 import numpy as np
+from mathutils import Matrix
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import arms_mesh as AM  # noqa: E402
+import arms_paint as AP  # noqa: E402
 import items_materials as IM  # noqa: E402
 import kitlib  # noqa: E402
 import pslib  # noqa: E402
@@ -31,35 +38,6 @@ from kitlib import P, B, vadd, vsub, vmul, vnorm, vcross, vlen  # noqa: E402
 
 
 # =========================================================================== materials
-
-def skin(nb, r, size):
-    """Weathered skin: an even, slightly sallow tone with soft dirt (kept low-contrast, as
-    the hands are seen close up and big blotches would read as blocks)."""
-    vec, w = nb.torus(*size)
-    n, _ = nb.noise(vec, w, 4.0, detail=3.0)
-    col = nb.ramp(n, [(0.2, "#8e6a55"), (0.8, "#9c7660")])
-    blot, _ = nb.noise(*nb.offset(vec, w, 3.0), 1.5, detail=2.0)
-    col = nb.mix(nb.mul(nb.smooth(0.6, 0.85, blot), 0.2), col, "#6e5242")
-    return grime(nb, vec, w, col, 0.12, colour="#4a3a2c")
-
-
-def jacket(nb, r, size):
-    vec, w = nb.torus(*size)
-    n, _ = nb.noise(vec, w, 5.0, detail=4.0)
-    col = nb.ramp(n, [(0.3, "#3a3d27"), (0.7, "#4a4e31")])
-    col = nb.mix(nb.mul(nb.stripes(nb.u, 50, 0.3), 0.18), col, "#2b2d1c")
-    stain, _ = nb.noise(*nb.offset(vec, w, 4.0), 1.5, detail=4.0)
-    col = nb.mix(nb.remap(stain, 0.55, 0.8, 0.0, 0.45), col, "#25241a")
-    return grime(nb, vec, w, col, 0.35, colour="#2a2619")
-
-
-def cuff(nb, r, size):
-    vec, w = nb.torus(*size)
-    n, _ = nb.noise(vec, w, 8.0, detail=3.0)
-    col = nb.ramp(n, [(0.3, "#2c2e1f"), (0.7, "#383b28")])
-    col = nb.mix(nb.mul(nb.stripes(nb.u, 36, 0.5), 0.3), col, "#1f2016")
-    return grime(nb, vec, w, col, 0.3)
-
 
 def strap(nb, r, size):
     vec, w = nb.torus(*size)
@@ -115,14 +93,11 @@ def badge(r, px):
 
 
 CELLS = {
-    "skin":       (0, 0, (0.3, 0.3), "tile", False, skin),
-    "jacket":     (1, 0, (0.3, 0.3), "tile", False, jacket),
-    "cuff":       (2, 0, (0.2, 0.2), "tile", False, cuff),
-    "strap":      (3, 0, (0.2, 0.2), "tile", False, strap),
-    "steel":      (4, 0, (0.2, 0.2), "tile", True, IM.steel),
-    "plastic":    (5, 0, (0.2, 0.2), "tile", False, IM.black_plastic),
-    "watch_face": (6, 0, (1.0, 1.0), "fill", False, None),
-    "badge":      (7, 0, (1.0, 1.0), "fill", False, None),
+    "strap":      (0, 0, (0.2, 0.2), "tile", False, strap),
+    "steel":      (1, 0, (0.2, 0.2), "tile", True, IM.steel),
+    "plastic":    (2, 0, (0.2, 0.2), "tile", False, IM.black_plastic),
+    "watch_face": (3, 0, (1.0, 1.0), "fill", False, None),
+    "badge":      (4, 0, (1.0, 1.0), "fill", False, None),
 }
 # Instrument faces get finer texels than the world (they have to be read): the game divides
 # their density by this.
@@ -130,78 +105,31 @@ FINE = {"watch_face": 10.0, "badge": 5.0}
 KIT = kitlib.Kit("body", CELLS, drawn={"watch_face": lambda r, px: watch_face(r, px), "badge": badge}, grid=8)
 
 
-# =========================================================================== geometry
+# =========================================================================== watch
 
-class Arm(P):
-    """A P that also records bone weights per vertex (index = creation order)."""
+class Gear(P):
+    """Watch, straps and badge: atlas-mapped kit geometry, all on the forearm bone."""
 
     def __init__(self, name):
         super().__init__(KIT, name, "arm")
-        self.weights = []     # per vertex: {bone: weight}
-
-    def weigh_since(self, mark, fn):
-        verts = list(self.bm.verts)
-        while len(self.weights) < len(verts):
-            self.weights.append(None)
-        for i in range(mark, len(verts)):
-            self.weights[i] = fn(kitlib.G(verts[i].co))
 
 
-def chain_weights(chain, blend=0.18):
-    """Weights along a chain of bones [(name, head, tail)]: the closest segment, blended
-    with its neighbour near the joint (blend = fraction of the segment)."""
-    def fn(p):
-        best = None
-        for i, (name, h, t) in enumerate(chain):
-            d = vsub(t, h)
-            L2 = max(d[0] ** 2 + d[1] ** 2 + d[2] ** 2, 1e-9)
-            s = ((p[0] - h[0]) * d[0] + (p[1] - h[1]) * d[1] + (p[2] - h[2]) * d[2]) / L2
-            sc = min(max(s, 0.0), 1.0)
-            q = vadd(h, vmul(d, sc))
-            dist = vlen(vsub(p, q))
-            if best is None or dist < best[0] - 1e-6:
-                best = (dist, i, s)
-        _, i, s = best
-        w = {chain[i][0]: 1.0}
-        if s < blend and i > 0:
-            a = 0.5 + 0.5 * max(s, -blend) / blend
-            w = {chain[i][0]: a, chain[i - 1][0]: 1.0 - a}
-        elif s > 1.0 - blend and i < len(chain) - 1:
-            a = 0.5 + 0.5 * (1.0 - min(s, 1.0 + blend)) / blend
-            w = {chain[i][0]: a, chain[i + 1][0]: 1.0 - a}
-        return w
-    return fn
-
-
-def loft(p, sections, cell, sides=10, caps=(False, False), tip=None, square=1.0, wobble=None):
-    """Rings along a path. sections: [(centre, axis, half_w, half_h)], axis = unit direction
-    the path runs. Cross-sections are superellipses (square < 1 gets boxier). tip: close the
-    far end with a point this far beyond the last ring. One UV island: u round, v along."""
+def loft(p, sections, cell, sides=10, caps=(False, False)):
+    """Rings along -z: sections [(centre, half_w, half_h)]. One UV island, u round, v along."""
     island = p.new_island()
     rings = []
     along = [0.0]
-    for k, (c, ax, hw, hh) in enumerate(sections):
-        right = vcross(ax, (0, 1, 0))
-        if vlen(right) < 1e-3:
-            right = (1, 0, 0)
-        right = vnorm(right)
-        up = vnorm(vcross(right, ax))
+    for k, (c, hw, hh) in enumerate(sections):
         ring = []
         for i in range(sides):
             a = math.tau * i / sides
-            ca, sa = math.cos(a), math.sin(a)
-            x = math.copysign(abs(ca) ** square, ca) * hw
-            y = math.copysign(abs(sa) ** square, sa) * hh
-            if wobble:
-                f = 1.0 + wobble(k, a)
-                x, y = x * f, y * f
-            pos = vadd(c, vadd(vmul(right, x), vmul(up, y)))
-            nrm = vnorm(vadd(vmul(right, ca / max(hw, 1e-4)), vmul(up, sa / max(hh, 1e-4))))
+            pos = (c[0] + math.cos(a) * hw, c[1] + math.sin(a) * hh, c[2])
+            nrm = vnorm((math.cos(a) / hw, math.sin(a) / hh, 0.0))
             ring.append((p.bm.verts.new(B(pos)), nrm))
         rings.append(ring)
-        if k > 0:
+        if k:
             along.append(along[-1] + vlen(vsub(c, sections[k - 1][0])))
-    circ = math.tau * max(max(s[2], s[3]) for s in sections)
+    circ = math.tau * max(max(s[1], s[2]) for s in sections)
     for k in range(len(rings) - 1):
         for i in range(sides):
             j = (i + 1) % sides
@@ -209,22 +137,11 @@ def loft(p, sections, cell, sides=10, caps=(False, False), tip=None, square=1.0,
             mid = vnorm(vadd(rings[k][i][1], rings[k][j][1]))
             p._face([rings[k][i][0], rings[k][j][0], rings[k + 1][j][0], rings[k + 1][i][0]],
                     [(u0, along[k]), (u1, along[k]), (u1, along[k + 1]), (u0, along[k + 1])], cell, island, mid, True)
-    if tip is not None:
-        c, ax = sections[-1][0], sections[-1][1]
-        pole = p.bm.verts.new(B(vadd(c, vmul(ax, tip))))
-        for i in range(sides):
-            j = (i + 1) % sides
-            u0, u1 = circ * i / sides, circ * (i + 1) / sides
-            mid = vnorm(vadd(vadd(rings[-1][i][1], rings[-1][j][1]), vmul(ax, 1.2)))
-            p._face([rings[-1][i][0], rings[-1][j][0], pole], [(u0, along[-1]), (u1, along[-1]), ((u0 + u1) / 2, along[-1] + tip)],
-                    cell, island, mid, True)
     for end, on in ((0, caps[0]), (-1, caps[1])):
         if on:
-            ax = sections[end][1]
-            d = vmul(ax, -1) if end == 0 else ax
             cap = p.new_island()
             uvs = [(0.05 + 0.04 * math.cos(math.tau * i / sides), 0.05 + 0.04 * math.sin(math.tau * i / sides)) for i in range(sides)]
-            p._face([v for v, _ in rings[end]], uvs, cell, cap, d)
+            p._face([v for v, _ in rings[end]], uvs, cell, cap, (0, 0, 1) if end == 0 else (0, 0, -1))
     return rings
 
 
@@ -236,122 +153,72 @@ def disc(p, c, r, sides, cell, uv_map):
     p._face(vs, [uv_map(q[0] - c[0], q[2] - c[2]) for q in pts], cell, island, (0, 1, 0))
 
 
-# Bones (right arm; the left mirrors x). name: (head, tail, parent)
-FINGERS = {
-    #          knuckle base            direction            lengths                 radii (base, tip)
-    "index":  ((-0.026, 0.004, -0.352), (-0.07, -0.02, -1.0), (0.043, 0.026, 0.021), (0.0094, 0.0076)),
-    "middle": ((-0.007, 0.005, -0.358), (0.0, -0.02, -1.0), (0.047, 0.029, 0.022), (0.0097, 0.0079)),
-    "ring":   ((0.012, 0.004, -0.354), (0.06, -0.02, -1.0), (0.044, 0.027, 0.021), (0.0092, 0.0075)),
-    "pinky":  ((0.029, 0.001, -0.344), (0.15, -0.03, -1.0), (0.034, 0.021, 0.018), (0.0081, 0.0067)),
-}
-THUMB_BASE = (-0.02, -0.006, -0.27)
-THUMB_KNUCKLE = (-0.043, -0.012, -0.305)
-THUMB_DIR = vnorm((-0.42, -0.2, -0.88))
-THUMB_LEN = (0.034, 0.027)
-WRIST_Z = -0.262
-WATCH_Z = -0.232
+def girth(me, z):
+    """The skin's cross-section at z (arm space): centre y, half width, half height (where
+    the plane z cuts the mesh's edges; the sleeve is further back)."""
+    pts = [kitlib.G(v.co) for v in me.vertices]
+    cut = []
+    for e in me.edges:
+        a, b = pts[e.vertices[0]], pts[e.vertices[1]]
+        if (a[2] - z) * (b[2] - z) < 0:
+            t = (z - a[2]) / (b[2] - a[2])
+            cut.append(vadd(a, vmul(vsub(b, a), t)))
+    xs = [abs(q[0]) for q in cut]
+    ys = [q[1] for q in cut]
+    top, bot = max(ys), min(ys)
+    return (top + bot) / 2, max(xs), (top - bot) / 2
 
 
-def bone_list(sx):
-    m = lambda q: (q[0] * sx, q[1], q[2])  # noqa: E731
-    bones = [("forearm", m((0, 0, 0)), m((0, 0.004, WRIST_Z)), None),
-             ("hand", m((0, 0.004, WRIST_Z)), m((-0.007, 0.005, -0.352)), "forearm")]
-    tb = THUMB_KNUCKLE
-    t2 = vadd(tb, vmul(THUMB_DIR, THUMB_LEN[0]))
-    t3 = vadd(t2, vmul(THUMB_DIR, THUMB_LEN[1] + 0.012))
-    bones += [("thumb_1", m(THUMB_BASE), m(tb), "hand"), ("thumb_2", m(tb), m(t2), "thumb_1"),
-              ("thumb_3", m(t2), m(t3), "thumb_2")]
-    for f, (base, d, lens, _) in FINGERS.items():
-        d = vnorm(d)
-        j1 = vadd(base, vmul(d, lens[0]))
-        j2 = vadd(j1, vmul(d, lens[1]))
-        tip = vadd(j2, vmul(d, lens[2]))
-        bones += [(f + "_1", m(base), m(j1), "hand"), (f + "_2", m(j1), m(j2), f + "_1"),
-                  (f + "_3", m(j2), m(tip), f + "_2")]
-    return bones
+def build_watch(me):
+    """Wristwatch (strap round the wrist, steel case, dial with 12 o'clock towards the
+    little-finger side, crown at 3) and the dosimeter badge on its own strap further up.
+    Built for the left arm (mirrored skin), so the little finger is on -x."""
+    p = Gear("watch")
+    z = AM.WATCH_Z
+    cy, hw, hh = girth(me, z)
+    sw, sh = hw + 0.0022, hh + 0.0022
+    loft(p, [((0, cy, z + 0.009), sw, sh), ((0, cy, z - 0.009), sw - 0.0008, sh - 0.0008)], "strap", sides=14)
+    fy = cy + sh + 0.0012
+    p.lathe([(0, fy), (0.0185, fy), (0.0195, fy + 0.006), (0.0195, fy + 0.008), (0.0168, fy + 0.0095)], 14,
+            ["steel", "steel", "steel", "steel"], c=(0.0, 0.0, z))
+    disc(p, (0.0, fy + 0.0095, z), 0.0168, 16, "watch_face", lambda x, zz: (-zz, x))
+    p.tube((0.0, fy + 0.005, z - 0.019), (0.0, fy + 0.005, z - 0.0235), 0.0024, 6, "steel", caps=True)
+    bz = -0.192
+    cy2, hw2, hh2 = girth(me, bz)
+    bw, bh = hw2 + 0.002, hh2 + 0.002
+    loft(p, [((0, cy2, bz + 0.006), bw, bh), ((0, cy2, bz - 0.006), bw - 0.0004, bh - 0.0004)], "strap", sides=14)
+    by = cy2 + bh
+    p.box((0.0, by + 0.003, bz), (0.024, 0.006, 0.017), "plastic", face_cells={"top": "badge"})
+    extras = {"watch_centre": [0.0, round(fy + 0.0097, 5), z], "watch_radius": 0.0168,
+              "badge_window": [0.0, round(by + 0.0062, 5), round(bz + 0.0014, 5)], "badge_window_radius": 0.0044}
+    return p, extras
 
 
-def build_arm(side):
-    sx = 1.0 if side == "r" else -1.0
-    m = lambda q: (q[0] * sx, q[1], q[2])  # noqa: E731
-    p = Arm("arm_" + side)
-    bones = {b[0]: b for b in bone_list(sx)}
-    seg = lambda n: (n, bones[n][1], bones[n][2])  # noqa: E731
-    Z = (0, 0, -1)
+# =========================================================================== skin
 
-    # Sleeve (with a few creases), cuff, bare wrist.
-    mk = p.mark()
-    crease = lambda k, a: 0.04 * math.sin(a * 5 + k * 1.7) * (1 if 0 < k < 4 else 0)  # noqa: E731
-    loft(p, [(m((0, 0.0, 0.1)), Z, 0.053, 0.047), (m((0, 0.0, 0.0)), Z, 0.052, 0.046),
-             (m((0, 0.001, -0.06)), Z, 0.05, 0.045), (m((0, 0.002, -0.11)), Z, 0.048, 0.043),
-             (m((0, 0.002, -0.14)), Z, 0.047, 0.042)], "jacket", sides=12, wobble=crease)
-    loft(p, [(m((0, 0.002, -0.128)), Z, 0.05, 0.045), (m((0, 0.002, -0.17)), Z, 0.048, 0.043)],
-         "cuff", sides=12, caps=(False, True))
-    p.weigh_since(mk, lambda q: {"forearm": 1.0})
-    mk = p.mark()
-    loft(p, [(m((0, 0.0, -0.15)), Z, 0.033, 0.026), (m((0, 0.001, -0.2)), Z, 0.031, 0.022),
-             (m((0, 0.003, -0.24)), Z, 0.027, 0.018), (m((0, 0.004, WRIST_Z)), Z, 0.028, 0.0175)],
-         "skin", sides=10)
-    p.weigh_since(mk, chain_weights([seg("forearm"), seg("hand")], 0.08))
+def mirror(obj, name):
+    """The left arm's skin: the right one mirrored across x (same UVs, same texture)."""
+    me = obj.data.copy()
+    me.name = name
+    me.transform(Matrix.Scale(-1.0, 4, (1.0, 0.0, 0.0)))
+    me.flip_normals()
+    out = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(out)
+    return out
 
-    # Palm: a flattened, boxy loft from the wrist to the knuckles.
-    mk = p.mark()
-    loft(p, [(m((0.0, 0.004, -0.255)), Z, 0.03, 0.018), (m((-0.002, 0.004, -0.28)), Z, 0.037, 0.0165),
-             (m((-0.003, 0.004, -0.315)), Z, 0.041, 0.0155), (m((-0.002, 0.005, -0.345)), Z, 0.043, 0.0135),
-             (m((-0.002, 0.005, -0.36)), Z, 0.04, 0.011)], "skin", sides=12, square=0.55, caps=(False, True))
-    p.weigh_since(mk, chain_weights([seg("forearm"), seg("hand")], 0.12))
 
-    # Fingers: one loft each, rings bunched round the joints so they bend cleanly.
-    for f, (base, d, lens, (r0, r1)) in FINGERS.items():
-        d = vnorm(m(d))
-        b = m(base)
-        L = sum(lens)
-        stops = [-0.01, 0.0, lens[0] - 0.006, lens[0] + 0.004, lens[0] + lens[1] - 0.005,
-                 lens[0] + lens[1] + 0.004, L - 0.004]
-        secs = []
-        for s in stops:
-            t = max(s, 0) / L
-            rad = r0 + (r1 - r0) * t
-            knuckle = 1.08 if abs(s - lens[0]) < 0.007 or abs(s - lens[0] - lens[1]) < 0.007 else 1.0
-            secs.append((vadd(b, vmul(d, s)), d, rad * knuckle, rad * 0.88 * knuckle))
-        mk = p.mark()
-        loft(p, secs, "skin", sides=8, tip=r1 * 0.9)
-        p.weigh_since(mk, chain_weights([seg("hand"), seg(f + "_1"), seg(f + "_2"), seg(f + "_3")], 0.2))
+def skin_material():
+    m = bpy.data.materials.get("arm_skin") or bpy.data.materials.new("arm_skin")
+    m.diffuse_color = (0.75, 0.55, 0.45, 1)
+    return m
 
-    # Thumb.
-    td = vnorm(m(THUMB_DIR))
-    tb = m(THUMB_KNUCKLE)
-    secs = [(m(THUMB_BASE), vnorm(vsub(tb, m(THUMB_BASE))), 0.014, 0.012)]
-    for s, rad in ((0.0, 0.0125), (THUMB_LEN[0] - 0.006, 0.0115), (THUMB_LEN[0] + 0.004, 0.0118),
-                   (THUMB_LEN[0] + THUMB_LEN[1] - 0.004, 0.0098)):
-        secs.append((vadd(tb, vmul(td, s)), td, rad, rad * 0.85))
-    mk = p.mark()
-    loft(p, secs, "skin", sides=8, tip=0.009)
-    p.weigh_since(mk, chain_weights([seg("hand"), seg("thumb_1"), seg("thumb_2"), seg("thumb_3")], 0.2))
 
-    extras = {}
-    if side == "l":
-        # Wristwatch: strap round the wrist, steel case, dial (12 o'clock towards the
-        # little-finger side, -x here), crown at 3; the dosimeter badge on its own strap
-        # further up the forearm.
-        mk = p.mark()
-        z = WATCH_Z
-        loft(p, [(m((0, 0.003, z + 0.009)), Z, 0.0305, 0.0215), (m((0, 0.003, z - 0.009)), Z, 0.0295, 0.0205)],
-             "strap", sides=12)
-        fy = 0.0215 + 0.003
-        p.lathe([(0, fy), (0.0185, fy), (0.0195, fy + 0.006), (0.0195, fy + 0.008), (0.0168, fy + 0.0095)], 14,
-                ["steel", "steel", "steel", "steel"], c=(0.0, 0.0, z))
-        disc(p, (0.0, fy + 0.0095, z), 0.0168, 16, "watch_face", lambda x, zz: (-zz, x))
-        p.tube((0.0, fy + 0.005, z - 0.019), (0.0, fy + 0.005, z - 0.0235), 0.0024, 6, "steel", caps=True)
-        bz = -0.198
-        loft(p, [(m((0, 0.002, bz + 0.006)), Z, 0.0325, 0.0242), (m((0, 0.002, bz - 0.006)), Z, 0.0322, 0.0238)],
-             "strap", sides=12)
-        by = 0.0245
-        p.box((0.0, by + 0.003, bz), (0.024, 0.006, 0.017), "plastic", face_cells={"top": "badge"})
-        p.weigh_since(mk, lambda q: {"forearm": 1.0})
-        extras = {"watch_centre": [0.0, round(fy + 0.0097, 5), z], "watch_radius": 0.0168,
-                  "badge_window": [0.0, round(by + 0.0062, 5), round(bz + 0.0014, 5)], "badge_window_radius": 0.0044}
-    return p, bones, extras
+def weigh(obj, bones, weights, groups=None):
+    groups = groups or {b: obj.vertex_groups.get(b) or obj.vertex_groups.new(name=b) for b in bones}
+    for i, w in enumerate(weights):
+        total = sum(w.values())
+        for b, v in w.items():
+            groups[b].add([i], v / total, "REPLACE")
 
 
 # =========================================================================== export
@@ -379,37 +246,53 @@ def make_rig(name, bones):
 def build_arms():
     pslib.reset_scene()
     mats = kitlib.make_materials()
-    built = []
-    for side in ("r", "l"):
-        p, bones, extras = build_arm(side)
-        weights = p.weights
-        obj = kitlib.to_object(KIT, p, mats)
-        built.append((side, obj, bones, extras, weights))
-    kitlib.bake_ao([b[1] for b in built])
-    meta = {"cell_px": KIT.cell_px, "gutter_px": KIT.gutter, "fine": [], "arms": {}}
+    os.makedirs(KIT.out, exist_ok=True)
+
+    right = AM.build_skin("arm_r")
+    right.data.materials.append(skin_material())
+    AP.unwrap(right)
+    img, _ = AP.paint_skin(right)
+    skin_path = os.path.join(KIT.out, "body_skin.png")
+    Image.fromarray((img * 255 + 0.5).astype(np.uint8)).save(skin_path)
+    print("skin ->", skin_path)
+    density = {g: round(AP.texel_density(right, group=g), 1) for g in ("hand", "forearm", "sleeve")}
+    left = mirror(right, "arm_l")
+
+    meta = {"cell_px": KIT.cell_px, "gutter_px": KIT.gutter, "fine": [], "arms": {},
+            "skin": {"px": AP.SIZE, "density": density}}
     for name, k in FINE.items():
         cx, cy = CELLS[name][0], CELLS[name][1]
         meta["fine"].append({"rect": [cx * KIT.cell_px, cy * KIT.cell_px, (cx + 1) * KIT.cell_px, (cy + 1) * KIT.cell_px], "k": k})
+    built = []
+    for side, obj in (("r", right), ("l", left)):
+        sx = 1.0 if side == "r" else -1.0
+        bones = AM.bone_list(sx)
+        weigh(obj, bones, AM.vertex_weights(obj.data, bones))
+        extras = {}
+        if side == "l":
+            gear, extras = build_watch(obj.data)
+            gobj = kitlib.to_object(KIT, gear, mats)
+            weigh(gobj, ["forearm"], [{"forearm": 1.0}] * len(gobj.data.vertices))
+            for o in bpy.context.scene.objects:
+                o.select_set(o in (obj, gobj))
+            bpy.context.view_layer.objects.active = obj
+            bpy.ops.object.join()
+        built.append((side, obj, bones, extras))
+    kitlib.bake_ao([b[1] for b in built], distance=0.06)
+
     objs = []
-    for side, obj, bones, extras, weights in built:
+    for side, obj, bones, extras in built:
         rig = make_rig("rig_" + side, bones)
-        groups = {b: obj.vertex_groups.new(name=b) for b in bones}
-        for i, w in enumerate(weights):
-            if w is None:
-                w = {"forearm": 1.0}
-            total = sum(w.values())
-            for b, v in w.items():
-                groups[b].add([i], v / total, "REPLACE")
         obj.parent = rig
         mod = obj.modifiers.new("Armature", "ARMATURE")
         mod.object = rig
         objs += [rig, obj]
         tris = sum(len(poly.vertices) - 2 for poly in obj.data.polygons)
+        sx = 1.0 if side == "r" else -1.0
         print(f"  arm_{side}: {tris} tris, {len(bones)} bones")
-        meta["arms"][side] = {"tris": tris, "bones": list(bones.keys()), **extras}
+        meta["arms"][side] = {"tris": tris, "bones": list(bones.keys()), "palm": [-0.004 * sx, 0.0, -0.302], **extras}
     for o in bpy.context.scene.objects:
         o.select_set(o in objs)
-    os.makedirs(KIT.out, exist_ok=True)
     path = os.path.join(KIT.out, "body_arms.glb")
     bpy.ops.export_scene.gltf(
         filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_apply=True,

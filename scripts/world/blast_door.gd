@@ -72,6 +72,11 @@ func _process(delta: float) -> void:
 		_turned = 0.0
 
 
+## Whether you can see past it (RoomCuller): open, opening, or turned off its seal.
+func see_through() -> bool:
+	return is_open or busy() or absf(leaf_pivot.rotation.y) > 0.005
+
+
 func busy() -> bool:
 	return _tween != null and _tween.is_running()
 

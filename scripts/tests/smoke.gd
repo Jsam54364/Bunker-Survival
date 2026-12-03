@@ -232,6 +232,7 @@ func _run() -> void:
 	_touch(2, vis * 0.5, false)
 	await _frames(3)
 
+	await _culling(main, "home bunker")
 	await _diegetic(main)
 	await _physics_items(main)
 	await _derelict(main)
@@ -280,8 +281,8 @@ func _diegetic(main: Node) -> void:
 	var vm: Viewmodel = main.viewmodel
 	var vis: Vector2 = main.get_viewport().get_visible_rect().size
 	var to_canvas := func(v: Vector2) -> Vector2: return v / Vector2(main.world_vp.size) * vis
-	check(vm.get_texture() != null and vm.right.root.visible and not vm.left.root.visible,
-		"your right hand is there, the left is down")
+	check(vm.get_parent() == p.camera and vm.right.root.visible and not vm.left.root.visible,
+		"your right hand is there (on the camera, in the world's own pass), the left is down")
 	var lum := vm.light.r + vm.light.g + vm.light.b
 	check(lum > 0.3, "your hands are lit by the room you're in (%.2f)" % lum)
 	# The watch: a quick tap on the left half raises it, another lowers it.
@@ -363,6 +364,79 @@ func _diegetic(main: Node) -> void:
 	check(box.opened and Game.carried.get("can_food", 0) == had + 2, "sliding the bolt aside opens it and you take what's inside")
 	Game.carried.erase("can_food")
 	holder.queue_free()
+	await _frames(2)
+
+
+## Rooms out of sight aren't drawn, and nothing you could see is ever left out: from 60
+## random spots and directions (CULL_SPOTS=n for more), rays through a grid over the
+## screen (stopped by walls, shut doors and everything solid) only ever pass through rooms
+## the culler shows.
+func _culling(main: Node, label: String) -> void:
+	var p: Player = main.player
+	var c: RoomCuller = main.culler
+	var lay: GridLayout = main.level.layout
+	var keep := [p.global_position, p.yaw, p.pitch]
+	await _frames(2)
+	var space := p.get_world_3d().direct_space_state
+	var cells: Array = lay.cells.keys()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var probe := PhysicsShapeQueryParameters3D.new()
+	var ball := SphereShape3D.new()
+	ball.radius = 0.025
+	probe.shape = ball
+	probe.collision_mask = 1
+	probe.exclude = [p.get_rid()]
+	var misses: Array[String] = []
+	var spots := 0
+	var seen := 0
+	var points := 0
+	for k in int(OS.get_environment("CULL_SPOTS")) if OS.get_environment("CULL_SPOTS") != "" else 60:
+		var cell: Vector2i = cells[rng.randi() % cells.size()]
+		p.global_position = lay.cell_center(cell, lay.ground_of(cell)) + Vector3(rng.randf_range(-0.97, 0.97), 0.05, rng.randf_range(-0.97, 0.97))
+		p.face(rng.randf() * TAU, rng.randf_range(-0.35, 0.25))
+		var vis: Variant = c.visible_set()
+		var eye := p.camera.global_position
+		probe.transform = Transform3D(Basis(), eye)
+		probe.motion = Vector3.ZERO
+		if vis == null or not space.intersect_shape(probe, 1).is_empty():
+			continue   # outside, or your head inside a shelf: you can't stand there
+		spots += 1
+		seen += vis.size()
+		for gx in 11:
+			for gy in 6:
+				var vp := Vector2(main.world_vp.size) * Vector2((gx + 0.5) / 11.0, (gy + 0.5) / 6.0)
+				var dir := p.camera.project_ray_normal(vp)
+				# A thin sphere rather than a ray, so it can't slip through the hairline gaps
+				# between collision boxes (a door leaf and its frame) that the meshes cover.
+				probe.transform = Transform3D(Basis(), eye)
+				probe.motion = dir * PS2.fog_end
+				var reach: float = space.cast_motion(probe)[0] * PS2.fog_end - 0.04
+				var t := 0.0
+				while t < reach:
+					var at := eye + dir * t
+					var cl := Vector2i(floori(at.x / GridLayout.CELL), floori(at.z / GridLayout.CELL))
+					if lay.cells.has(cl) and (at.y > lay.ceil_of(cl) or at.y < lay.ground_of(cl) - 0.05):
+						break   # through the ceiling or floor (they have no collision)
+					t += 0.2
+					var fx := at.x - cl.x * GridLayout.CELL
+					var fz := at.z - cl.y * GridLayout.CELL
+					if minf(minf(fx, GridLayout.CELL - fx), minf(fz, GridLayout.CELL - fz)) < GridLayout.HALF_WALL + 0.03:
+						continue   # inside a wall or a door frame's thickness, not in a room
+					var r := c.room_at(at)
+					points += 1
+					if r >= 0 and not vis.has(r) and misses.size() < 6:
+						misses.append("room %d from %s looking %s" % [r, str(eye.snapped(Vector3.ONE * 0.01)), str(dir.snapped(Vector3.ONE * 0.01))])
+	for m in misses:
+		print("      missed ", m)
+	check(misses.is_empty(), "%s: every room a ray can reach is drawn (%d spots, %d points)" % [label, spots, points])
+	var avg := float(seen) / maxf(spots, 1)
+	check(avg < lay.rooms.size() * 0.75, "%s: on average %.1f of %d rooms are drawn" % [label, avg, lay.rooms.size()])
+	p.global_position = keep[0]
+	p.face(keep[1], keep[2])
+	c.update()
+	var n := c.counts()
+	print("      %s from where you stand: %d pieces drawn, %d skipped" % [label, n.x, n.y])
 	await _frames(2)
 
 
@@ -473,6 +547,7 @@ func _derelict(main: Node) -> void:
 	check(drift < 0.2, "%d loose items settle where they were placed (worst drift %.3f m)" % [d.pickups.size(), drift])
 	check(asleep >= d.pickups.size() * 0.9, "and go to sleep (%d of %d)" % [asleep, d.pickups.size()])
 	check(d.triangle_total < 90000, "derelict triangles: %d, draw calls: %d, built in %d ms" % [d.triangle_total, d.draw_calls, d.build_msec])
+	await _culling(main, "derelict")
 	# Down the stairs.
 	main.controls.move_vector = Vector2(0, 1)
 	await _seconds(2.4)

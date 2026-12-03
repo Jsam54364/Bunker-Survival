@@ -1,8 +1,9 @@
 class_name Viewmodel
-extends SubViewport
-## Your arms. Drawn in their own transparent viewport, composited over the world by the
-## post filter, so they never clip into walls. The camera sits at the origin of this
-## viewport's own little world and the arms are placed in camera space every frame.
+extends Node3D
+## Your arms: bare forearms with the shirt sleeves rolled up, a watch on the left wrist.
+## A child of the player's camera, drawn in the world's own pass; their shaders squeeze
+## their depth in front of everything (shaders/viewmodel.gdshaderinc), so they never clip
+## into walls and cost no extra render pass. Placed in camera space every frame.
 ##
 ## Right hand: rests at the bottom of the screen and changes pose when you look at
 ## something you can use (aim). It reaches towards whatever you tap (reach) and follows
@@ -15,6 +16,11 @@ signal watch_changed(up: bool)
 const ARMS_SCENE := "res://assets/kit/body/body_arms.glb"
 const META := "res://assets/kit/body/body_kit.json"
 const ATLAS := "res://assets/kit/body/kit_body_clean.png"
+const SKIN := "res://assets/kit/body/body_skin.png"
+## Skin texels per metre = this x the world's (the pixel-size setting); the watch keeps
+## the atlas' WATCH_SCALE (its face and badge are finer still: the kit's "fine" cells).
+const SKIN_SCALE := 6.0
+const WATCH_SCALE := 2.5
 const FINGERS := ["index", "middle", "ring", "pinky"]
 
 ## Finger poses: curl (degrees) of joints 1-3 per finger (index, middle, ring, pinky),
@@ -30,7 +36,7 @@ const POSES := {
 	"fist": {"fingers": [[86, 100, 70], [88, 102, 72], [88, 102, 72], [88, 100, 70]], "spread": [0, 0, 0, 0], "thumb": [48, 40, 34], "wrist": 0},
 }
 
-const R_REST_PALM := Vector3(0.155, -0.215, -0.36)   # camera space
+const R_REST_PALM := Vector3(0.175, -0.175, -0.375)   # camera space
 const R_SHOULDER := Vector3(0.3, -0.48, 0.1)
 const REACH_DEPTH := 0.4
 const WATCH_AT := Vector3(-0.05, -0.085, -0.34)
@@ -61,7 +67,7 @@ var _t := 0.0
 var _materials: Array[ShaderMaterial] = []
 var _hour: Node3D
 var _minute: Node3D
-var _day: Label3D
+var _day: ShaderMaterial
 var _film: ShaderMaterial
 var _lume: ShaderMaterial
 var _watch_c := Vector3.ZERO   # watch face centre, left arm space
@@ -83,28 +89,13 @@ class Arm:
 		return ((global_rest[i] as Basis).inverse() * arm_axis).normalized()
 
 
-func _init() -> void:
-	own_world_3d = true
-	transparent_bg = true
-	msaa_3d = Viewport.MSAA_DISABLED
-	screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	positional_shadow_atlas_size = 0
-	render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	audio_listener_enable_3d = false
-
-
 func setup(p: Player) -> void:
 	player = p
-	cam = Camera3D.new()
-	cam.near = 0.01
-	cam.far = 4.0
-	add_child(cam)
-	cam.current = true
-	var env := Environment.new()
-	env.background_mode = Environment.BG_CLEAR_COLOR
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
+	cam = p.camera
+	if get_parent() != cam:
+		if get_parent():
+			get_parent().remove_child(self)
+		cam.add_child(self)
 	var meta: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(META))
 	var scene: Node = (load(ARMS_SCENE) as PackedScene).instantiate()
 	right = _make_arm(scene, "r", meta)
@@ -132,8 +123,9 @@ func _make_arm(scene: Node, side: String, meta: Dictionary) -> Arm:
 	# Swap the meshes before the arm enters the tree: a skinned mesh binds to its skeleton
 	# on entering, and a mesh swapped in afterwards would render unskinned.
 	for mi: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
-		mi.mesh = _with_density(mi.mesh as ArrayMesh, meta.get("fine", []))
+		mi.mesh = _with_density(mi.mesh as ArrayMesh, meta)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 0.5
 	add_child(a.root)
 	a.skel = rig.get_node("Skeleton3D")
 	for i in a.skel.get_bone_count():
@@ -141,19 +133,28 @@ func _make_arm(scene: Node, side: String, meta: Dictionary) -> Arm:
 		a.rest[i] = a.skel.get_bone_rest(i).basis.get_rotation_quaternion()
 		a.global_rest[i] = a.skel.get_bone_global_rest(i).basis.orthonormalized()
 		a.cur[i] = a.rest[i]
-	a.palm = Vector3(-0.003 * a.side, 0.005, -0.31)
+	var palm: Array = meta.arms[side].palm
+	a.palm = Vector3(palm[0], palm[1], palm[2])
 	return a
 
 
 ## The imported skinned mesh again, with each vertex's texel density added and the hand
-## materials on.
-func _with_density(src: ArrayMesh, fine: Array) -> ArrayMesh:
+## materials on: the painted skin texture for the arm, the body atlas for the watch.
+func _with_density(src: ArrayMesh, meta: Dictionary) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	var atlas: Texture2D = load(ATLAS)
+	var skin: Texture2D = load(SKIN)
+	var skin_px := float(meta.skin.px)
 	for s in src.get_surface_count():
 		var arrays := src.surface_get_arrays(s)
+		var mat := src.surface_get_material(s)
+		var painted := mat != null and mat.resource_name == "arm_skin"
 		var dens := MeshBuilder.uv_density(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_TEX_UV], arrays[Mesh.ARRAY_INDEX])
-		KitLibrary.fine_detail(dens, arrays[Mesh.ARRAY_TEX_UV], fine)
+		if painted:
+			for i in dens.size():
+				dens[i] *= skin_px / MeshBuilder.ATLAS_PX
+		else:
+			KitLibrary.fine_detail(dens, arrays[Mesh.ARRAY_TEX_UV], meta.get("fine", []))
 		# Density rides in UV2.y (UV2.x is the baked AO): the Compatibility renderer's
 		# skinning drops custom vertex channels, but UVs survive.
 		var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
@@ -166,9 +167,10 @@ func _with_density(src: ArrayMesh, fine: Array) -> ArrayMesh:
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
 		var m := ShaderMaterial.new()
 		m.shader = preload("res://shaders/hands.gdshader")
-		m.set_shader_parameter(&"albedo_tex", atlas)
+		m.set_shader_parameter(&"albedo_tex", skin if painted else atlas)
+		m.set_shader_parameter(&"painted_px", skin_px if painted else 0.0)
+		m.set_shader_parameter(&"texel_scale", SKIN_SCALE if painted else WATCH_SCALE)
 		m.set_shader_parameter(&"matcap_tex", MaterialLib.MATCAP)
-		var mat := src.surface_get_material(s)
 		m.set_shader_parameter(&"metal", 1.0 if mat and mat.resource_name == "kit_metal" else 0.0)
 		out.surface_set_material(s, m)
 		_materials.append(m)
@@ -201,19 +203,17 @@ func _add_watch(info: Dictionary) -> void:
 	hub.position = Vector3(0, 0.0016, 0)
 	hub.material_override = _lume
 	dial.add_child(hub)
-	_day = Label3D.new()
-	_day.text = "01"
-	_day.font_size = 48
-	_day.outline_size = 0
-	_day.pixel_size = 0.00008
-	_day.modulate = Color(0.08, 0.07, 0.06)
-	_day.shaded = false
-	_day.double_sided = false
-	_day.alpha_cut = Label3D.ALPHA_CUT_DISCARD
-	_day.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	_day.position = Vector3(0.0101, 0.0003, 0.0)
-	_day.rotation = Vector3(-PI / 2, 0, 0)
-	dial.add_child(_day)
+	# The day window at 3 o'clock.
+	var day := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.0045, 0.0035)
+	day.mesh = qm
+	_day = ShaderMaterial.new()
+	_day.shader = preload("res://shaders/watch_digits.gdshader")
+	day.material_override = _day
+	day.position = Vector3(0.0099, 0.0003, 0.0)
+	day.rotation = Vector3(-PI / 2, 0, 0)
+	dial.add_child(day)
 	var w: Array = info.badge_window
 	var film := MeshInstance3D.new()
 	var fm := CylinderMesh.new()
@@ -289,10 +289,6 @@ func _process(delta: float) -> void:
 	if cam == null or player == null:
 		return
 	_t += delta
-	cam.fov = player.camera.fov
-	var want: Vector2i = player.get_viewport().size
-	if size != want:
-		size = want
 	_sway = _sway.lerp(Vector2.ZERO, 1.0 - exp(-delta * 6.0))
 	var speed := Vector2(player.velocity.x, player.velocity.z).length()
 	_bob += delta * speed * 6.2
@@ -348,6 +344,7 @@ func _process(delta: float) -> void:
 	if _lume:
 		_lume.set_shader_parameter(&"hand_light", lv)
 		_film.set_shader_parameter(&"hand_light", lv)
+		_day.set_shader_parameter(&"hand_light", lv)
 
 
 func _rest_right() -> Transform3D:
@@ -386,7 +383,7 @@ func _update_watch() -> void:
 	var mins := Game.clock_minutes()
 	_minute.rotation.y = -fmod(mins, 60.0) / 60.0 * TAU
 	_hour.rotation.y = -fmod(mins / 60.0, 12.0) / 12.0 * TAU
-	_day.text = "%02d" % (Game.day % 100)
+	_day.set_shader_parameter(&"day", Game.day % 100)
 	var fresh := Color(0.86, 0.84, 0.76)
 	var dark := Color(0.16, 0.12, 0.09)
 	var c := fresh.lerp(dark, clampf(dose, 0.0, 1.0))

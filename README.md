@@ -28,9 +28,16 @@ Every push to `main` builds a debug APK with GitHub Actions.
 - **Pixel-grunge textures, one pixel size everywhere:** atlases are baked from procedural Blender materials and grimed over (dirt patches, film, drips, stains, speckle, scratches; all tiling). In game every surface (walls, furniture, the smallest item, even the water) is drawn on the same world-space texel grid: 80 texels per metre by default. Each vertex carries how many atlas pixels it has per metre (worked out from the mesh when the kit loads), and the shader snaps the lookup to that grid, averages one texel from the mip chain and posterises it with an ordered dither. **Texture pixels** in settings switches between Small (80/m), Medium (56/m) and Large (40/m, the old chunkier look).
 - Lighting is per vertex: lamps and ambient occlusion are baked into vertex colours when a level is built, in 8 switchable light groups (one per room in the home bunker). The flashlight is the only dynamic light and is computed in the shaders. Fog is per vertex in the shader. There are no normal maps: metal uses a sphere-mapped matcap, bright lights get glow sprites and objects get blob shadows.
 
+## Performance
+
+- **Room culling through doorways** (`RoomCuller`): from where you stand, only your room and the rooms you can see through doorways (narrowing the view at each doorway, through as many as line up) are drawn; everything else moves to a render layer the camera skips. Shut doors and blast doors hide what's behind them; rooms behind rubble stay drawn (there are gaps over it). Loose items are put in whichever room they're in now. On average 2 of 15-20 derelict rooms are drawn. The smoke test checks it can't hide anything you could see: from 60 spots, rays through the screen (stopped by walls and shut doors) must only ever reach rooms that are drawn.
+- **Far plane at the fog:** nothing past where the fog is total is drawn.
+- **One render pass for the world and your arms** (no overlay viewport to clear and composite).
+- Measured with `perf_tour` (72 views over the home bunker and two derelicts): **41 → 18 draw calls and 11.1k → 5.6k triangles** per frame on average.
+
 ## Diegetic UI
 
-No HUD. Your arms are skinned low-poly models (17 bones each, about 800-1000 triangles) rendered in their own overlay viewport so they never clip into walls, lit by the light where you stand (the level samples its own lamps) and by your flashlight. Finger poses are blended per bone; the arms bob as you walk, sway against your look and breathe. The watch has real hands (dark steel with luminous paint that shows in the dark), a day window and the dosimeter film. In the generator room, an analogue panel shows generator fuel, water, air and battery, with needles on springs that quiver while the generator runs, and a red warning lamp over each that blinks when its reading is low. (Stage 5 drives these readings; for now they hold steady and the battery reads low.)
+No HUD. Your arms are bare, weathered forearms with the shirt sleeves rolled up past the elbow: one connected low-poly surface each (a quad cage smoothed by one level of subdivision, about 1,400 triangles, 17 bones), with a hand-painted 512 px skin texture shared by both arms (knuckle creases, nails with dirt under them, palm lines, tendons and veins, an old scratch, grime in the creases, the olive sleeve). Everything about them is made from scratch by the scripts here. They ride on the camera and are drawn in the world's own pass with their depth squeezed just past the near plane, so they never clip into walls and cost no extra render pass. They're lit by the light where you stand (the level samples its own lamps) and by your flashlight. Finger poses are blended per bone; the arms bob as you walk, sway against your look and breathe. The watch has real hands (dark steel with luminous paint that shows in the dark), a day window and the dosimeter film. In the generator room, an analogue panel shows generator fuel, water, air and battery, with needles on springs that quiver while the generator runs, and a red warning lamp over each that blinks when its reading is low. (Stage 5 drives these readings; for now they hold steady and the battery reads low.)
 
 ## The bunker kit
 
@@ -68,13 +75,15 @@ scripts/player/            first-person body and flashlight
 scripts/ui/                touch controls, pause/settings menu
 scripts/world/             kit library, assembler, grid layout (+ placement and walk checks),
                            light groups, home bunker, derelict generator + builder, doors,
-                           breakers, pickups, containers, water, mesh builder (light bake)
+                           breakers, pickups, containers, water, mesh builder (light bake),
+                           room culler
 scripts/core/              settings, seeded RNG streams, run state (Game), item table
-scripts/core/              settings, seeded RNG streams
-shaders/                   PS2 world/metal/emissive shaders, glow, blob shadow, post filter
+shaders/                   PS2 world/metal/emissive shaders, glow, blob shadow, post filter,
+                           hands (viewmodel depth squeeze), watch digits
 tools/blender/             headless Blender asset scripts (pslib.py = texture helpers,
                            kitlib.py = kit machinery, kit_bunker.py / kit_derelict.py = the
-                           two kits, *_materials.py = their procedural materials)
+                           two kits, *_materials.py = their procedural materials,
+                           arms_mesh.py / arms_paint.py = the arms' cage and painted skin)
 assets/kit/<kit>/          kit .glb, manifest .json, clean / rusted / water atlases (generated)
 assets/textures/           shared textures (matcap)
 scenes/tests/              smoke test (CI) and visual tour (screenshots)
@@ -88,7 +97,7 @@ python3 tools/blender/kit_bunker.py        # atlas + pieces (or: atlas / pieces)
 python3 tools/blender/kit_derelict.py      # med bay, armory, rubble, doors, containers
 python3 tools/blender/kit_items.py         # every loot item
 python3 tools/blender/kit_fixtures.py      # gauge panel, needles, warning lamps
-python3 tools/blender/kit_body.py          # your arms (skinned), the watch
+python3 tools/blender/kit_body.py          # your arms (skinned, painted skin), the watch
 python3 tools/blender/shared_textures.py   # matcap
 ```
 
@@ -98,4 +107,6 @@ python3 tools/blender/shared_textures.py   # matcap
 godot --headless --path . res://scenes/tests/smoke.tscn
 xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/visual_tour.tscn
 xvfb-run -s "-screen 0 512x512x24" godot --rendering-driver opengl3 --resolution 384x384 res://scenes/tests/piece_gallery.tscn   # every piece, two views
+xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/hands_tour.tscn    # arms, poses, watch
+xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/perf_tour.tscn     # draw calls, culling on/off
 ```

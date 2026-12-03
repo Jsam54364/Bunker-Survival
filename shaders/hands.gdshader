@@ -1,6 +1,8 @@
-// First-person arms, drawn in their own overlay viewport (so they never clip into walls).
-// Same texel-grid sampling as the world (ps2_texel), but `texel_scale` times finer since
-// the hands are always a forearm's length from your eyes. Lit like a PS2 viewmodel: the
+// First-person arms, drawn in the world's pass with their depth squeezed in front of
+// everything (viewmodel.gdshaderinc), so they never clip into walls. Same texel-grid
+// sampling as the world (ps2_texel), but `texel_scale` times finer since the hands are
+// always a forearm's length from your eyes. The skin and sleeve have a painted texture of
+// their own (`painted_px` square, sampled with ps2_texel_free); the watch uses the body atlas. Lit like a PS2 viewmodel: the
 // light where you stand (room lamps + ambient, from the level's light probe) shaped by a
 // soft key from above, plus spill from your flashlight on whatever faces you; baked AO
 // between the fingers. Metal parts (the watch case) add the matcap sheen.
@@ -8,10 +10,12 @@ shader_type spatial;
 render_mode unshaded, cull_back, depth_draw_opaque, shadows_disabled;
 
 #include "res://shaders/ps2_common.gdshaderinc"
+#include "res://shaders/viewmodel.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec2 atlas_cells = vec2(128.0, 4.0);
 uniform float texel_scale = 2.5;
+uniform float painted_px = 0.0;   // > 0: albedo_tex is a painted texture this many px square
 uniform vec3 hand_light = vec3(0.45, 0.42, 0.36);
 uniform float spill = 0.32;
 uniform float metal = 0.0;
@@ -29,10 +33,13 @@ void vertex() {
 	float facing = max(n.z, 0.0);
 	v_light = hand_light * (0.42 + 0.58 * key) + g_flash_color * g_flash_cone.w * spill * facing;
 	v_ao = mix(1.0, UV2.x, 0.85);
+	POSITION = viewmodel_position(MODELVIEW_MATRIX, PROJECTION_MATRIX, VERTEX);
 }
 
 void fragment() {
-	vec3 col = ps2_texel(albedo_tex, UV, v_ppm, atlas_cells) * tint.rgb * v_light * v_ao;
+	vec3 tex = painted_px > 0.0 ? ps2_texel_free(albedo_tex, UV, v_ppm, painted_px)
+		: ps2_texel(albedo_tex, UV, v_ppm, atlas_cells);
+	vec3 col = tex * tint.rgb * v_light * v_ao;
 	if (metal > 0.5) {
 		vec3 r = reflect(-VIEW, NORMAL);
 		float m = 2.0 * sqrt(r.x * r.x + r.y * r.y + (r.z + 1.0) * (r.z + 1.0));

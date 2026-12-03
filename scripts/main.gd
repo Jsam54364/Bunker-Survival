@@ -5,8 +5,8 @@ extends Node
 ## fade to black.
 ##
 ## The viewport is 448 lines tall and as wide as your screen's shape needs (about 990 on a
-## 20:9 phone), so nothing is squashed or letterboxed. Your arms render in a second,
-## transparent viewport of the same size (Viewmodel) that the post filter lays on top.
+## 20:9 phone), so nothing is squashed or letterboxed. Your arms (Viewmodel) ride on the
+## camera and are drawn in the same pass, always in front of the world.
 ##
 ## Touch: taps use things (your hand reaches for them), a touch that starts on a lever,
 ## wheel or bolt works it by hand (a gesture), holding a finger on a loose item picks it
@@ -28,6 +28,7 @@ var fps_label: Label
 var level: Node3D        # HomeBunker or DerelictBunker
 var player: Player
 var viewmodel: Viewmodel
+var culler: RoomCuller
 var fade: ColorRect
 
 var _pending_taps: Array[Vector2] = []
@@ -135,10 +136,7 @@ func _ready() -> void:
 	world_vp.add_child(player)
 	viewmodel = Viewmodel.new()
 	viewmodel.name = "Hands"
-	viewmodel.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(viewmodel)
 	viewmodel.setup(player)
-	post.set_shader_parameter(&"hands_tex", viewmodel.get_texture())
 	_load_level("home")
 
 	Settings.changed.connect(_apply_settings)
@@ -168,6 +166,13 @@ func _load_level(kind: String) -> void:
 	player.global_position = level.spawn_position
 	player.face(level.spawn_yaw)
 	_pending_taps.clear()
+	# Nothing past the fog can show: the far plane goes there. Rooms out of sight behind
+	# walls and shut doors aren't drawn at all.
+	player.camera.far = PS2.fog_end + 1.0
+	culler = RoomCuller.new()
+	culler.name = "RoomCuller"
+	level.add_child(culler)
+	culler.setup(level, level.layout, player.camera)
 
 
 ## Leave for "home" or "derelict": fade out, build the new level, fade back in.
@@ -222,8 +227,10 @@ func _process(delta: float) -> void:
 	if not get_tree().paused:
 		player.move_input = controls.move_vector
 	if fps_label.visible:
-		fps_label.text = "%d fps  ·  %d tris  ·  %d draws" % [Engine.get_frames_per_second(), int(level.get("triangle_total")),
-			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)]
+		fps_label.text = "%d fps  ·  %d tris  ·  %d draws  ·  %d rooms in view" % [Engine.get_frames_per_second(),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+			culler.visible_rooms.size() if is_instance_valid(culler) else 0]
 	_light_t -= delta
 	if _light_t <= 0.0 and level and level.has_method("light_at"):
 		_light_t = 0.12
