@@ -1,6 +1,7 @@
-// Upscale filter for the 448-line frame. With `composite` on: a subtle composite-video
-// look (slightly soft luma, chroma smeared to the right) and faint scanlines, one per
-// source line. Off: plain bilinear upscale.
+// Upscale filter for the 448-line frame. "Sharp bilinear": each source pixel is blown up
+// as a crisp block with only its edges smoothed, so the pixel art stays sharp at a
+// non-integer scale without shimmering. With `composite` on: a subtle composite-video look
+// on top (slightly soft luma, chroma smeared right) and faint scanlines.
 shader_type canvas_item;
 
 uniform float composite = 1.0;
@@ -8,17 +9,28 @@ uniform vec2 source_size = vec2(640.0, 448.0);
 uniform float scanlines = 0.14;
 uniform float softness = 0.5;
 uniform float bleed = 0.55;
+uniform vec2 screen_size = vec2(2400.0, 1080.0);
+
+vec2 sharp_uv(vec2 uv) {
+	vec2 texel = uv * source_size;
+	vec2 scale = max(screen_size / source_size, vec2(1.0));
+	vec2 region = vec2(0.5) - vec2(0.5) / scale;
+	vec2 f = fract(texel) - 0.5;
+	vec2 off = (f - clamp(f, -region, region)) * scale + 0.5;
+	return (floor(texel) + off) / source_size;
+}
 
 const mat3 TO_YIQ = mat3(vec3(0.299, 0.596, 0.211), vec3(0.587, -0.274, -0.523), vec3(0.114, -0.322, 0.312));
 const mat3 TO_RGB = mat3(vec3(1.0, 1.0, 1.0), vec3(0.956, -0.272, -1.106), vec3(0.621, -0.647, 1.703));
 
 void fragment() {
-	vec3 c = texture(TEXTURE, UV).rgb;
+	vec2 uv = sharp_uv(UV);
+	vec3 c = texture(TEXTURE, uv).rgb;
 	if (composite > 0.5) {
 		vec2 px = vec2(1.0 / source_size.x, 0.0);
-		vec3 l1 = texture(TEXTURE, UV - px).rgb;
-		vec3 r1 = texture(TEXTURE, UV + px).rgb;
-		vec3 l2 = texture(TEXTURE, UV - px * 2.0).rgb;
+		vec3 l1 = texture(TEXTURE, uv - px).rgb;
+		vec3 r1 = texture(TEXTURE, uv + px).rgb;
+		vec3 l2 = texture(TEXTURE, uv - px * 2.0).rgb;
 		vec3 soft = mix(c, (l1 + c * 2.0 + r1) * 0.25, softness);
 		vec3 smear = (c + l1 + l2) * 0.3333;
 		vec3 y = TO_YIQ * soft;

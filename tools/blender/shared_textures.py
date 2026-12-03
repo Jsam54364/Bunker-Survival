@@ -88,7 +88,8 @@ def matcap_steel():
     sc.render.filepath = tmp
     bpy.ops.render.render(write_still=True)
     rgb = np.asarray(Image.open(tmp).convert("RGB"), dtype=np.float32) / 255.0
-    return pslib.finish("matcap_steel", rgb, colors=128, dither=1.5)
+    rgb = pslib.pixelate(rgb, 2)   # chunky reflections to match the textures
+    return pslib.finish("matcap_steel", rgb, colors=32, dither=4.0)
 
 
 def main(argv):

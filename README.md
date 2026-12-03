@@ -16,20 +16,21 @@ Every push to `main` builds a debug APK with GitHub Actions.
 - **Move:** put your thumb down anywhere on the left half and drag. The stick is invisible, appears where you touch and stays there until you lift your thumb.
 - **Look:** swipe on the right half.
 - **Use things:** tap them. Anything painted **yellow** can be used: light switches, blast-door wheels, door handles, breaker levers, container latches. Loose loot is picked up with a tap too.
+- **Loose items are physics objects:** walk into them to shove them; **hold a finger** on one to pick it up in your hand (look around and walk while carrying it), lift your finger to drop it, or **flick and lift** to throw it.
 - **Runs:** the blast door at the top of the home stairwell leads to a derelict bunker. Find its logbook (in a strongbox in the deepest room) and leave through the door you came in by; what you carry goes into your stash at home.
 - **Pause / settings:** the faint **II** in the top-right corner, or the back button.
 
 ## The PS2 look
 
-- The 3D scene renders into a viewport 448 lines tall (as wide as your screen's shape needs) and is upscaled with bilinear filtering. **TV filter** in settings adds a soft composite blur and scanlines.
-- Textures are 128-256 px, baked from procedural Blender materials, reduced to about 256 colours with light ordered dithering, bilinear-filtered and mipmapped.
+- The 3D scene renders into a viewport 448 lines tall (as wide as your screen's shape needs) and is upscaled "sharp bilinear": every pixel stays a crisp block with only its edges smoothed. **TV filter** in settings (off by default) adds a soft composite blur and scanlines.
+- **Pixel-grunge textures:** baked from procedural Blender materials at full size, shrunk 3x with a detail-keeping filter (thin seams, cracks and bolts survive), grimed over (dirt patches, film, drips, stains, speckle, scratches; all tiling), reduced to 40 colours per cell with a strong ordered dither and blown back up in hard 3x3 blocks. In game they're sampled nearest-neighbour (mipmapped), so texels stay chunky.
 - Lighting is per vertex: lamps and ambient occlusion are baked into vertex colours when a level is built, in 8 switchable light groups (one per room in the home bunker). The flashlight is the only dynamic light and is computed in the shaders. Fog is per vertex in the shader. There are no normal maps: metal uses a sphere-mapped matcap, bright lights get glow sprites and objects get blob shadows.
 
 ## The bunker kit
 
 `tools/blender/kit_bunker.py` builds the whole kit in headless Blender: 30 modular pieces on a 2 m grid with 3 m storeys (floor, ceiling, wall, doorway, blast door frame/leaf/wheel, stairs, pillar, pipes, vent, cable tray, lamps, switch, fuse box, shelf, bunk, locker, crates, drum, generator, workbench, table, chair, water tank, air filter), all within the polygon budgets, with per-piece Cycles AO.
 
-All pieces share one 1024 px atlas of sixteen 256 px cells, baked from procedural materials and reduced to 256 colours per cell. Each condition variant (clean, rusted, water-damaged) is another atlas with the same layout, so a piece changes condition by swapping the texture. Collapsed variants are geometry: cracked walls, collapsed ceilings, rubble heaps and rubble-filled doorways. A second kit (`kit_derelict.py`, its own atlas) holds the med bay and armory furniture, debris, the keycard door, loot containers and every loot item.
+All pieces share one 1024 px atlas of sixteen 256 px cells, baked from procedural materials and put through the pixel-grunge pass above. Each condition variant (clean, rusted, water-damaged) is another atlas with the same layout, so a piece changes condition by swapping the texture. Collapsed variants are geometry: cracked walls, collapsed ceilings, rubble heaps and rubble-filled doorways. A second kit (`kit_derelict.py`, its own atlas) holds the med bay and armory furniture, debris, the keycard door, loot containers and every loot item.
 
 In Godot, `GridLayout` turns a room plan into kit pieces (walls, doorways, blast doors and corner pillars are placed automatically). `KitAssembler` merges each room into a few meshes, bakes the lighting and builds collision. The home bunker (`scripts/world/home_bunker.gd`) is about 12k triangles in about 45 draw calls.
 

@@ -3,15 +3,20 @@ extends Control
 ## Invisible touch controls.
 ## Left half: a move stick that appears where your thumb lands and stays there until you
 ## lift it (only a faint ring while held). Right half: swipe to look; a short tap is a tap
-## on the world.
+## on the world; a finger held still is a hold (grab), and lifting it again ends the hold
+## with the finger's speed at that moment (a flick throws).
 
 signal look(delta: Vector2)
 signal tap(pos: Vector2)
+signal hold(pos: Vector2)
+signal hold_released(flick: Vector2)   # finger velocity at release, canvas units per second
 
 const STICK_RADIUS := 86.0     # screen units (1280x720 canvas)
 const DEAD_ZONE := 0.12
 const TAP_MAX_MOVE := 16.0
 const TAP_MAX_TIME := 0.3
+const HOLD_TIME := 0.33
+const FLICK_WINDOW_MSEC := 90      # a finger that stopped this long before lifting didn't flick
 
 var move_vector := Vector2.ZERO   # x right, y forward, length <= 1
 var blockers: Array[Control] = [] # touches that start on these are ignored (e.g. pause button)
@@ -20,7 +25,7 @@ var last_touch_msec := 0
 var _move_index := -1
 var _move_origin := Vector2.ZERO
 var _move_pos := Vector2.ZERO
-var _looks := {}   # touch index -> {start: Vector2, msec: int, travel: float}
+var _looks := {}   # touch index -> {start, pos, msec, travel, held, vel, last}
 var _ring_alpha := 0.0
 
 
@@ -50,7 +55,9 @@ func _touch(e: InputEventScreenTouch) -> void:
 			_move_pos = e.position
 			move_vector = Vector2.ZERO
 		else:
-			_looks[e.index] = {"start": e.position, "msec": Time.get_ticks_msec(), "travel": 0.0}
+			var now := Time.get_ticks_msec()
+			_looks[e.index] = {"start": e.position, "pos": e.position, "msec": now, "travel": 0.0,
+				"held": false, "vel": Vector2.ZERO, "last": now}
 	else:
 		if e.index == _move_index:
 			_move_index = -1
@@ -58,7 +65,10 @@ func _touch(e: InputEventScreenTouch) -> void:
 		elif _looks.has(e.index):
 			var t: Dictionary = _looks[e.index]
 			_looks.erase(e.index)
-			if t.travel < TAP_MAX_MOVE and Time.get_ticks_msec() - int(t.msec) < TAP_MAX_TIME * 1000.0:
+			var now := Time.get_ticks_msec()
+			if t.held:
+				hold_released.emit(t.vel if now - int(t.last) < FLICK_WINDOW_MSEC else Vector2.ZERO)
+			elif t.travel < TAP_MAX_MOVE and now - int(t.msec) < TAP_MAX_TIME * 1000.0:
 				tap.emit(e.position)
 	queue_redraw()
 
@@ -74,18 +84,32 @@ func _drag(e: InputEventScreenDrag) -> void:
 		move_vector = Vector2(v.x, -v.y)
 		queue_redraw()
 	elif _looks.has(e.index):
-		_looks[e.index].travel += e.relative.length()
+		var t: Dictionary = _looks[e.index]
+		t.travel += e.relative.length()
+		t.pos = e.position
+		var now := Time.get_ticks_msec()
+		var dt := maxf((now - int(t.last)) / 1000.0, 0.008)
+		t.vel = (t.vel as Vector2).lerp(e.relative / dt, 0.6)
+		t.last = now
 		look.emit(e.relative)
 
 
 func release_all() -> void:
 	_move_index = -1
 	move_vector = Vector2.ZERO
+	for t: Dictionary in _looks.values():
+		if t.held:
+			hold_released.emit(Vector2.ZERO)
 	_looks.clear()
 	queue_redraw()
 
 
 func _process(delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	for t: Dictionary in _looks.values():
+		if not t.held and t.travel < TAP_MAX_MOVE and now - int(t.msec) >= HOLD_TIME * 1000.0:
+			t.held = true
+			hold.emit(t.pos)
 	var target := 1.0 if _move_index != -1 else 0.0
 	var a := move_toward(_ring_alpha, target, delta * (6.0 if target > 0.0 else 3.0))
 	if a != _ring_alpha:

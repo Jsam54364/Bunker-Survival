@@ -11,6 +11,9 @@ const GRAVITY := 9.8
 const EYE_HEIGHT := 1.62
 const LOOK_RAD_PER_UNIT := 0.0045   # radians per screen unit (1280x720 canvas) at sensitivity 1
 const PITCH_LIMIT := deg_to_rad(82.0)
+const PUSH_LAYER := 8          # loose physics items
+const PUSH_RADIUS := 0.42      # a little wider than the capsule: you shove things with your feet
+const PUSH_STRENGTH := 0.6
 
 var move_input := Vector2.ZERO   # x = strafe right, y = forward, length <= 1
 var speed_scale := 1.0           # wading through water slows you down
@@ -22,6 +25,7 @@ var head: Node3D
 var camera: Camera3D
 
 var _flash_aim := Vector3.FORWARD
+var _push_query: PhysicsShapeQueryParameters3D
 var _bob_phase := 0.0
 var _bob_amount := 0.0
 
@@ -38,6 +42,12 @@ func _ready() -> void:
 	shape.shape = cap
 	shape.position.y = cap.height * 0.5
 	add_child(shape)
+	var feet := CylinderShape3D.new()
+	feet.radius = PUSH_RADIUS
+	feet.height = 1.0
+	_push_query = PhysicsShapeQueryParameters3D.new()
+	_push_query.shape = feet
+	_push_query.collision_mask = PUSH_LAYER
 
 	head = Node3D.new()
 	head.name = "Head"
@@ -85,6 +95,28 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y -= GRAVITY * delta
 	move_and_slide()
+	_shove_items()
+
+
+## The body ignores loose items (so a tin can never trip you up); instead anything your
+## legs walk into gets shoved along ahead and aside. Light things fly, heavy ones budge.
+func _shove_items() -> void:
+	var flat := Vector3(velocity.x, 0.0, velocity.z)
+	var speed := flat.length()
+	if speed < 0.25:
+		return
+	_push_query.transform = Transform3D(Basis(), global_position + Vector3(0, 0.5, 0))
+	for hit: Dictionary in get_world_3d().direct_space_state.intersect_shape(_push_query, 8):
+		var body := hit.collider as RigidBody3D
+		if body == null or body.get("held"):
+			continue
+		var away := body.global_position - global_position
+		away.y = 0.0
+		var dir := (flat / speed * 0.6 + away.normalized() * 0.4).normalized()
+		var want := speed * 1.15
+		var have := body.linear_velocity.dot(dir)
+		if have < want:
+			body.apply_central_impulse(dir * (want - have) * minf(body.mass, 2.0) * PUSH_STRENGTH)
 
 
 func _process(delta: float) -> void:

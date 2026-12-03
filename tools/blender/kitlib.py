@@ -65,12 +65,19 @@ class Kit:
                     rgb = self.drawn[name](r, USE_PX)
                 else:
                     rgb = pslib.bake_array(lambda nb, fn=fn, size=size, r=r: fn(nb, r, size), size=USE_PX)
-                outs = {variant: rgb}
+                # Pixel-grunge look: a third of the resolution, grimed over, a small
+                # dithered palette, then blown back up in hard-edged blocks.
+                low = pslib.pixelate(rgb)
+                seed = sum(map(ord, self.name + name))
+                drawn = fn is None
+                low = pslib.grunge(low, seed + int(r * 7), amount=(0.55 if drawn else 1.0) + 0.35 * r)
+                outs = {variant: low}
                 if variant == "rusted":
-                    outs["water"] = water_damage(rgb, name, mode)
+                    outs["water"] = water_damage(low, name, mode)
                 for v, img in outs.items():
                     tiles = mode == "tile"
-                    img8 = pslib.reduce(img, colors=256, dither=2.0)
+                    img8 = pslib.reduce(img, colors=pslib.GRUNGE_COLORS if not drawn else 24, dither=4.5)
+                    img8 = pslib.blocks(img8)
                     img8 = pslib.pad(img8, GUTTER, wrap_x=tiles, wrap_y=tiles and name != "wall")
                     atlases[v][cy * CELL_PX:(cy + 1) * CELL_PX, cx * CELL_PX:(cx + 1) * CELL_PX] = img8
             print(f"  {self.name}: {name}")

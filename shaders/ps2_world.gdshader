@@ -1,10 +1,11 @@
-// Default world material: bilinear mipmapped texture x (baked light + flashlight), then fog.
+// Default world material: hard-edged (nearest, mipmapped) texels x (baked light +
+// flashlight), then fog.
 shader_type spatial;
 render_mode unshaded, cull_back, depth_draw_opaque, shadows_disabled;
 
 #include "res://shaders/ps2_common.gdshaderinc"
 
-uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D albedo_tex : source_color, filter_nearest_mipmap, repeat_enable;
 uniform vec4 tint : source_color = vec4(1.0);
 
 varying vec3 v_wpos;

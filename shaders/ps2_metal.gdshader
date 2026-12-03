@@ -6,7 +6,7 @@ render_mode unshaded, cull_back, depth_draw_opaque, shadows_disabled;
 
 #include "res://shaders/ps2_common.gdshaderinc"
 
-uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D albedo_tex : source_color, filter_nearest_mipmap, repeat_enable;
 uniform sampler2D matcap_tex : source_color, filter_linear;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float shine = 0.5;

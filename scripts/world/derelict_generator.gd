@@ -882,10 +882,15 @@ func _loose(rng: RandomNumberGenerator, id: int, item: String, glint: bool) -> b
 			return false
 		var o: Vector3 = (s.xf as Transform3D).origin
 		return GridLayout._nearest(_fields[id], Vector2(o.x, o.z), 0.9) >= 0)
+	var b := KitLibrary.bounds(piece)
 	if not tops.is_empty() and rng.randf() < 0.55:
 		var s: Dictionary = tops[rng.randi_range(0, tops.size() - 1)]
+		# Items are physics objects now: keep the whole item (at any spin) on the top.
+		var r := Vector2(b.size.x, b.size.z).length() * 0.5
+		var hx := maxf((s.half as Vector2).x + 0.1 - r - 0.02, 0.0)
+		var hz := maxf((s.half as Vector2).y + 0.1 - r - 0.02, 0.0)
 		for i in 4:
-			var off := Vector3(rng.randf_range(-s.half.x, s.half.x), 0, rng.randf_range(-s.half.y, s.half.y))
+			var off := Vector3(rng.randf_range(-hx, hx), 0, rng.randf_range(-hz, hz))
 			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0, TAU)), (s.xf as Transform3D) * off)
 			if GridLayout._nearest(_fields[id], Vector2(xf.origin.x, xf.origin.z), 0.9) >= 0:
 				loot.append({"item": item, "xf": xf, "room": id, "glint": glint})
@@ -900,7 +905,6 @@ func _loose(rng: RandomNumberGenerator, id: int, item: String, glint: bool) -> b
 			reachable.append(k)
 	if reachable.is_empty():
 		return false
-	var b := KitLibrary.bounds(piece)
 	for i in 16:
 		var k: int = reachable[rng.randi_range(0, reachable.size() - 1)]
 		var p2 := GridLayout.field_point(field, k)

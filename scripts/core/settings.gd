@@ -5,7 +5,7 @@ signal changed(key: String)
 
 const PATH := "user://settings.cfg"
 const DEFAULTS := {
-	"tv_filter": true,         # composite blur + scanlines on the upscale
+	"tv_filter": false,        # composite blur + scanlines on the upscale (off: crisp pixels)
 	"look_sensitivity": 1.0,
 	"invert_look": false,
 	"show_fps": false,

@@ -296,6 +296,84 @@ def reduce(rgb, colors=256, dither=2.0):
     return np.asarray(pil.convert("RGB"))
 
 
+# --------------------------------------------------------------------------- pixel + grunge
+
+PIXEL = 3          # one texel becomes a 3 x 3 block: textures are baked at a third of the cell
+GRUNGE_COLORS = 40 # small palette per cell, with a heavier ordered dither
+
+
+def tile_noise(h, w, cells, seed):
+    """Smooth value noise that tiles in both directions (bicubic over a 3 x 3 repeat)."""
+    rng = np.random.default_rng(seed)
+    base = (rng.random((cells, cells)) * 255).astype(np.uint8)
+    big = Image.fromarray(np.tile(base, (3, 3)), "L").resize((w * 3, h * 3), Image.Resampling.BICUBIC)
+    return np.asarray(big, np.float32)[h:2 * h, w:2 * w] / 255.0
+
+
+def _smooth(lo, hi, x):
+    t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def grunge(rgb, seed, amount=1.0):
+    """Layer grime over a baked texture without burying its detail: broad dirty patches,
+    a mottled film, vertical drip streaks, small stains where it is dirtiest, per-texel
+    speckle and a few pale scratches, then a slightly sour, desaturated grade.
+    Every layer tiles, so tiling cells stay seamless."""
+    h, w = rgb.shape[:2]
+    rng = np.random.default_rng(seed)
+    dirt = tile_noise(h, w, 3, seed)
+    film = tile_noise(h, w, 10, seed + 1)
+    stain = tile_noise(h, w, 14, seed + 2)
+    streak = tile_noise(h, w, 1, seed + 3)                       # coarse in y ...
+    streak = np.asarray(Image.fromarray((tile_noise(1, w, 24, seed + 4)[0] * 255).astype(np.uint8)[None].repeat(h, 0), "L"), np.float32) / 255.0 * 0.7 + streak * 0.3
+    grime = np.array([0.17, 0.15, 0.11], np.float32)
+    out = rgb.copy()
+    d = _smooth(0.3, 0.9, dirt)
+    a = (0.3 * d * amount)[..., None]
+    out = out * (1 - a) + grime * a
+    out = out * (1.0 - 0.12 * amount * (film[..., None] - 0.5) * 2.0)
+    out = out * (1.0 - (0.16 * amount * _smooth(0.55, 0.85, streak) * (0.4 + 0.6 * d)))[..., None]
+    st = _smooth(0.7, 0.8, stain * (0.4 + 0.6 * d)) * (0.6 + 0.4 * film)
+    out = out * (1.0 - 0.24 * amount * st)[..., None] + np.array([0.05, 0.04, 0.02], np.float32) * (st * amount * 0.2)[..., None]
+    speck = rng.random((h, w)).astype(np.float32)
+    out *= (1.0 + 0.09 * amount * (speck[..., None] - 0.5) * 2.0)
+    out[speck > 1.0 - 0.01 * amount] *= 0.62
+    for _ in range(int(5 * amount)):
+        x, y = rng.integers(0, w), rng.integers(0, h)
+        dx, dy = rng.choice([-1, 1]), rng.choice([-1, 0, 1])
+        for k in range(rng.integers(4, 11)):
+            yy, xx = (y + dy * k) % h, (x + dx * k) % w
+            out[yy, xx] = out[yy, xx] * 0.72 + 0.28 * np.array([0.62, 0.6, 0.54])
+    lum = out.mean(axis=2, keepdims=True)
+    out = out * 0.85 + lum * 0.15
+    out *= np.array([1.0, 0.985, 0.94], np.float32)
+    return np.clip(out, 0, 1)
+
+
+def pixelate(rgb, factor=PIXEL, keep=0.6):
+    """Shrink by `factor` into the chunky texels the game shows. A plain average would wash
+    out thin seams, cracks and bolts, so each texel leans `keep` of the way from the block
+    average towards whichever block extreme (darkest or brightest) stands out more."""
+    h, w = rgb.shape[:2]
+    h2, w2 = h // factor, w // factor
+    blk = np.clip(rgb[:h2 * factor, :w2 * factor], 0, 1).reshape(h2, factor, w2, factor, 3).transpose(0, 2, 1, 3, 4).reshape(h2, w2, factor * factor, 3)
+    avg = blk.mean(axis=2)
+    lum = blk @ np.array([0.3, 0.59, 0.11], np.float32)
+    lo = np.take_along_axis(blk, lum.argmin(axis=2)[..., None, None], axis=2)[:, :, 0]
+    hi = np.take_along_axis(blk, lum.argmax(axis=2)[..., None, None], axis=2)[:, :, 0]
+    la = avg @ np.array([0.3, 0.59, 0.11], np.float32)
+    dlo = la - lum.min(axis=2)
+    dhi = lum.max(axis=2) - la
+    ext = np.where((dlo > dhi * 1.15)[..., None], lo, hi)
+    return (avg + keep * (ext - avg)).astype(np.float32)
+
+
+def blocks(img8, factor=PIXEL):
+    """Nearest-neighbour upscale: every texel becomes a factor x factor block."""
+    return np.repeat(np.repeat(img8, factor, axis=0), factor, axis=1)
+
+
 def pad(img8, gutter, wrap_x=True, wrap_y=True):
     """Add a gutter around a texture: wrapped along axes that tile, clamped otherwise.
     Stops neighbouring atlas cells bleeding in at lower mip levels."""

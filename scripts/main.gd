@@ -10,6 +10,8 @@ extends Node
 const SOURCE_HEIGHT := 448
 const INTERACT_RANGE := 2.6
 const TAP_SLOP := 10.0   # extra rays this many viewport pixels around a tap
+const HAND := Vector3(0.05, -0.2, -0.75)   # where a held item floats, in camera space
+const FLICK_MIN := 650.0   # finger speed (canvas units/s) at release that counts as a throw
 
 var world_vp: SubViewport
 var screen: TextureRect
@@ -23,6 +25,10 @@ var player: Player
 var fade: ColorRect
 
 var _pending_taps: Array[Vector2] = []
+var _pending_holds: Array[Vector2] = []
+var _release_pending := false
+var _pending_release := Vector2.ZERO
+var held: Pickup = null   # the item in your hand, if any
 var _travelling := false
 
 
@@ -63,6 +69,8 @@ func _ready() -> void:
 	controls.process_mode = Node.PROCESS_MODE_PAUSABLE
 	controls.look.connect(func(d: Vector2) -> void: player.look(d))
 	controls.tap.connect(_on_tap)
+	controls.hold.connect(func(pos: Vector2) -> void: _pending_holds.append(to_viewport(pos)))
+	controls.hold_released.connect(_on_hold_released)
 	ui.add_child(controls)
 
 	pause_button = Button.new()
@@ -142,6 +150,7 @@ func travel(destination: String) -> void:
 		return
 	_travelling = true
 	controls.release_all()
+	held = null
 	var tw := create_tween()
 	tw.tween_property(fade, "color:a", 1.0, 0.45)
 	await tw.finished
@@ -157,7 +166,7 @@ func travel(destination: String) -> void:
 	tw.tween_property(fade, "color:a", 0.0, 0.6)
 	_travelling = false
 	if destination == "derelict":
-		Hints.say("A derelict bunker (seed %d). Find its logbook and get out." % Game.current_seed, 4.0)
+		Hints.say("A derelict bunker (seed %d). Find its logbook and get out.\nTap loose items to take them; hold a finger on one to pick it up, flick to throw." % Game.current_seed, 5.0)
 	else:
 		var what := Items.describe(brought)
 		Hints.say("Home. You brought back: %s." % what if what != "" else "Home, empty-handed.", 4.0)
@@ -169,6 +178,7 @@ func _on_resize() -> void:
 	var w := clampi(int(round(SOURCE_HEIGHT * aspect * 0.5)) * 2, SOURCE_HEIGHT, 1280)
 	world_vp.size = Vector2i(w, SOURCE_HEIGHT)
 	post.set_shader_parameter(&"source_size", Vector2(w, SOURCE_HEIGHT))
+	post.set_shader_parameter(&"screen_size", Vector2(get_window().size))
 
 
 func _apply_settings(_key: String) -> void:
@@ -197,9 +207,30 @@ func _on_tap(pos: Vector2) -> void:
 	_pending_taps.append(to_viewport(pos))
 
 
+func _on_hold_released(flick: Vector2) -> void:
+	_pending_release = flick
+	_release_pending = true
+
+
 func _physics_process(_delta: float) -> void:
-	if _pending_taps.is_empty() or get_tree().paused or _travelling:
+	if get_tree().paused or _travelling:
 		return
+	if not is_instance_valid(held) or not held.held:
+		held = null
+	for p in _pending_holds:
+		var target := pick(p)
+		if target is Pickup and held == null:
+			held = target
+			held.grab()
+			Input.vibrate_handheld(12)
+	_pending_holds.clear()
+	if _release_pending:
+		_release_pending = false
+		if held:
+			_throw_or_drop(_pending_release)
+	if held and not held.carry(player.camera.global_transform * HAND):
+		held.release()
+		held = null
 	var taps := _pending_taps.duplicate()
 	_pending_taps.clear()
 	for p in taps:
@@ -207,6 +238,17 @@ func _physics_process(_delta: float) -> void:
 		if target:
 			target.interact(player)
 			Input.vibrate_handheld(18)
+
+
+## Let go of the held item: a fast flick throws it where you're looking, harder the faster
+## the flick; otherwise it just drops.
+func _throw_or_drop(flick: Vector2) -> void:
+	var throw := Vector3.ZERO
+	if flick.length() > FLICK_MIN:
+		var speed := clampf(remap(flick.length(), FLICK_MIN, 3200.0, 3.5, 8.5), 3.5, 8.5) / sqrt(maxf(held.mass, 1.0))
+		throw = -player.camera.global_transform.basis.z * speed + Vector3.UP * 0.9
+	held.release(throw)
+	held = null
 
 
 ## The usable thing under a viewport pixel, if any is in reach. Tries a few rays around
@@ -218,9 +260,15 @@ func pick(vp_pos: Vector2) -> Object:
 		var from := cam.project_ray_origin(vp_pos + off)
 		var to := from + cam.project_ray_normal(vp_pos + off) * INTERACT_RANGE
 		var q := PhysicsRayQueryParameters3D.create(from, to, 1 | 2, [player.get_rid()])
+		q.collide_with_areas = true   # loose items are tapped through a slightly bigger area
 		var hit := space.intersect_ray(q)
-		if hit and hit.collider.has_method("interact"):
-			return hit.collider
+		if not hit:
+			continue
+		var c: Object = hit.collider
+		if c is Area3D:
+			c = (c as Node).get_parent()
+		if c.has_method("interact"):
+			return c
 	return null
 
 

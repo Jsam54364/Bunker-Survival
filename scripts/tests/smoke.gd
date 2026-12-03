@@ -188,6 +188,7 @@ func _run() -> void:
 	_touch(2, vis * 0.5, false)
 	await _frames(3)
 
+	await _physics_items(main)
 	await _derelict(main)
 
 	main.menu.open()
@@ -220,6 +221,94 @@ func _drag(index: int, pos: Vector2, rel: Vector2) -> void:
 	get_viewport().push_input(e, true)
 
 
+func _spawn_item(parent: Node, id: String, pos: Vector3) -> Pickup:
+	var pk := Pickup.new()
+	pk.setup(null, Transform3D(Basis(), pos), 0, "clean", id)
+	parent.add_child(pk)
+	return pk
+
+
+## Loose items are Jolt rigid bodies: they rest, can be tapped, held, thrown and shoved.
+func _physics_items(main: Node) -> void:
+	var p: Player = main.player
+	var lvl: Node3D = main.level
+	p.global_position = Vector3(6.5, 0.05, 5.3)
+	p.face(0.0, -0.55)
+	await _frames(4)
+	var can := _spawn_item(lvl, "can_food", Vector3(6.5, 0.0, 4.3))
+	var card := _spawn_item(lvl, "keycard_red", Vector3(6.9, 0.0, 4.5))
+	var fuel := _spawn_item(lvl, "fuel_can", Vector3(6.0, 0.0, 4.5))
+	await _seconds(1.6)
+	var still := true
+	for pk: Pickup in [can, card, fuel]:
+		still = still and pk.global_position.distance_to(pk.home_xf.origin) < 0.03
+	check(still, "loose items rest where they're put (no jitter or launch)")
+	check(can.sleeping and card.sleeping and fuel.sleeping, "and fall asleep (no physics cost while still)")
+	check(can.mass < 1.0 and fuel.mass > 3.0, "masses: tin %.2f kg, fuel can %.1f kg" % [can.mass, fuel.mass])
+	var vp_card := p.camera.unproject_position(card.world_center())
+	check(main.pick(vp_card) == card, "a 4 mm keycard on the floor can still be tapped")
+	# Touch: a still finger on the right half becomes a hold, a fast flick on release throws.
+	var got := []
+	var c1 := func(pos: Vector2) -> void: got.append(["hold", pos])
+	var c2 := func(flick: Vector2) -> void: got.append(["release", flick])
+	main.controls.hold.connect(c1)
+	main.controls.hold_released.connect(c2)
+	var cs: Vector2 = main.controls.get_viewport().get_visible_rect().size
+	_touch(3, Vector2(cs.x * 0.75, cs.y * 0.5), true)
+	await _seconds(0.5)
+	check(got.size() == 1 and got[0][0] == "hold", "holding a finger still on the right half is a hold")
+	for i in 4:
+		_drag(3, Vector2(cs.x * 0.75, cs.y * 0.5 - 40 * (i + 1)), Vector2(0, -40))
+		await get_tree().process_frame
+	_touch(3, Vector2(cs.x * 0.75, cs.y * 0.5 - 160), false)
+	await get_tree().process_frame
+	check(got.size() == 2 and got[1][0] == "release" and (got[1][1] as Vector2).length() > 650.0,
+		"and a quick flick before lifting reports a throw speed (%s)" % (str(got[1][1]) if got.size() > 1 else "-"))
+	main.controls.hold.disconnect(c1)
+	main.controls.hold_released.disconnect(c2)
+	main.held = null
+	main._release_pending = false
+	p.face(0.0, -0.55)
+	await _frames(2)
+	var vp_can := p.camera.unproject_position(can.world_center())
+	main._pending_holds.append(vp_can)
+	await _frames(3)
+	check(main.held == can and can.held, "holding on a tin picks it up")
+	await _seconds(0.5)
+	var hand: Vector3 = p.camera.global_transform * main.HAND
+	check(can.world_center().distance_to(hand) < 0.12, "and it floats in your hand (%.2f m off)" % can.world_center().distance_to(hand))
+	p.face(0.0, 0.15)
+	await _frames(20)
+	var from := can.world_center()
+	main._on_hold_released(Vector2(0, -2600))
+	await _frames(3)
+	check(main.held == null and not can.held and can.linear_velocity.length() > 3.0, "a flick throws it (%.1f m/s)" % can.linear_velocity.length())
+	await _seconds(1.2)
+	var flew := Vector2(can.global_position.x - from.x, can.global_position.z - from.z).length()
+	check(flew > 1.0 and can.global_position.y > -0.2, "it flies %.1f m and lands on the floor" % flew)
+	# Walking into things shoves them.
+	can.queue_free()
+	var tin := _spawn_item(lvl, "can_food", Vector3(6.5, 0.0, 4.3))
+	await _seconds(0.6)
+	p.global_position = Vector3(6.5, 0.05, 5.3)
+	p.face(0.0)
+	main.controls.move_vector = Vector2(0, 1)
+	await _seconds(0.9)
+	main.controls.move_vector = Vector2.ZERO
+	await _seconds(0.5)
+	var moved := tin.global_position.distance_to(tin.home_xf.origin)
+	check(moved > 0.3, "walking into a tin shoves it %.2f m" % moved)
+	check(p.global_position.z < 4.5, "without blocking you (z %.2f)" % p.global_position.z)
+	# Anything that falls out of the world is put back.
+	fuel.sleeping = false
+	fuel.global_position = Vector3(6.0, -8.0, 4.5)
+	await _frames(4)
+	check(fuel.global_position.y > -0.5, "an item that falls out of the world comes back")
+	for pk in [tin, card, fuel]:
+		pk.queue_free()
+	await _frames(2)
+
+
 func _derelict(main: Node) -> void:
 	Game.set_next_seed(4242)
 	main.travel("derelict")
@@ -231,6 +320,13 @@ func _derelict(main: Node) -> void:
 	var p: Player = main.player
 	await _frames(10)
 	check(p.is_on_floor() and p.global_position.y > 2.9, "you arrive on the entrance landing")
+	var drift := 0.0
+	var asleep := 0
+	for pk: Pickup in d.pickups:
+		drift = maxf(drift, pk.global_position.distance_to(pk.home_xf.origin))
+		asleep += 1 if pk.sleeping else 0
+	check(drift < 0.2, "%d loose items settle where they were placed (worst drift %.3f m)" % [d.pickups.size(), drift])
+	check(asleep >= d.pickups.size() * 0.9, "and go to sleep (%d of %d)" % [asleep, d.pickups.size()])
 	check(d.triangle_total < 90000, "derelict triangles: %d, draw calls: %d, built in %d ms" % [d.triangle_total, d.draw_calls, d.build_msec])
 	# Down the stairs.
 	main.controls.move_vector = Vector2(0, 1)
