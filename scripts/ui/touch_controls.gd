@@ -27,6 +27,7 @@ var _move_origin := Vector2.ZERO
 var _move_pos := Vector2.ZERO
 var _looks := {}   # touch index -> {start, pos, msec, travel, held, vel, last}
 var _ring_alpha := 0.0
+var _clock := 0.0   # game-time seconds; gesture timing runs on this, not the wall clock
 
 
 func _ready() -> void:
@@ -55,7 +56,7 @@ func _touch(e: InputEventScreenTouch) -> void:
 			_move_pos = e.position
 			move_vector = Vector2.ZERO
 		else:
-			var now := Time.get_ticks_msec()
+			var now := _ms()
 			_looks[e.index] = {"start": e.position, "pos": e.position, "msec": now, "travel": 0.0,
 				"held": false, "vel": Vector2.ZERO, "last": now}
 	else:
@@ -65,7 +66,7 @@ func _touch(e: InputEventScreenTouch) -> void:
 		elif _looks.has(e.index):
 			var t: Dictionary = _looks[e.index]
 			_looks.erase(e.index)
-			var now := Time.get_ticks_msec()
+			var now := _ms()
 			if t.held:
 				hold_released.emit(t.vel if now - int(t.last) < FLICK_WINDOW_MSEC else Vector2.ZERO)
 			elif t.travel < TAP_MAX_MOVE and now - int(t.msec) < TAP_MAX_TIME * 1000.0:
@@ -87,7 +88,7 @@ func _drag(e: InputEventScreenDrag) -> void:
 		var t: Dictionary = _looks[e.index]
 		t.travel += e.relative.length()
 		t.pos = e.position
-		var now := Time.get_ticks_msec()
+		var now := _ms()
 		var dt := maxf((now - int(t.last)) / 1000.0, 0.008)
 		t.vel = (t.vel as Vector2).lerp(e.relative / dt, 0.6)
 		t.last = now
@@ -104,8 +105,13 @@ func release_all() -> void:
 	queue_redraw()
 
 
+func _ms() -> int:
+	return int(_clock * 1000.0)
+
+
 func _process(delta: float) -> void:
-	var now := Time.get_ticks_msec()
+	_clock += delta
+	var now := _ms()
 	for t: Dictionary in _looks.values():
 		if not t.held and t.travel < TAP_MAX_MOVE and now - int(t.msec) >= HOLD_TIME * 1000.0:
 			t.held = true
