@@ -468,11 +468,44 @@ def nail(c, s, phi, start, end, half_ang):
     return c, dirt, line
 
 
+# =========================================================================== blood
+
+# Where you get hurt (right-arm space): the back of the forearm and hand, the outer edge
+# of the hand, a knuckle. Blood spreads from these as you get worse.
+WOUNDS = [((0.012, 0.03, -0.17), 1.0), ((-0.03, 0.02, -0.09), 0.85), ((0.02, 0.012, -0.295), 0.9),
+          ((0.04, -0.005, -0.31), 0.7), ((-0.012, 0.012, -0.345), 0.6)]
+
+
+def blood_map(P, N, part, mask):
+    """Per texel: how bad things must get before it's bloody (0 = first, 1 = never).
+    Spreads from the wound spots, runs downhill along the arm, splashes onto the fingers."""
+    sz = P.shape[0]
+    flat = mask.reshape(-1)
+    Pm = P.reshape(-1, 3)[flat]
+    pt = part.reshape(-1)[flat]
+    t = np.ones(len(Pm))
+    for c, k in WOUNDS:
+        d = Pm - np.array(c)
+        d[:, 2] *= 0.55     # runs along the arm
+        dist = np.linalg.norm(d, axis=1)
+        t = np.minimum(t, dist / 0.07 / k)
+    splat = fbm(Pm, 90.0, 3, 71)
+    drops = smooth(0.72, 0.8, vnoise(Pm, 260.0, 73))
+    t = t * 0.75 + (1.0 - splat) * 0.35 - drops * 0.25
+    t = np.where(pt == AM.PART_SLEEVE, 1.0, t)
+    out = np.ones(sz * sz)
+    out[flat] = np.clip(t, 0.02, 1.0)
+    return out.reshape(sz, sz)
+
+
 # =========================================================================== entry
 
 def paint_skin(obj, size=SIZE):
+    """RGBA: the painted skin, and in alpha the blood threshold (blood_map)."""
     P, N, part = rasterise(obj, size)
     mask = part >= 0
     img = paint(P, N, part, mask)
-    img = dilate(img, mask, 12)
-    return np.clip(img, 0, 1), mask
+    bl = blood_map(P, N, part, mask)
+    rgba = np.concatenate([img, bl[..., None]], axis=2)
+    rgba = dilate(rgba, mask, 12)
+    return np.clip(rgba, 0, 1), mask

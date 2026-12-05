@@ -15,6 +15,7 @@ extends Node3D
 ## stairwell use the rusted variant of the kit; living rooms are kept clean.
 
 signal travel(destination: String)
+signal sleep_requested
 
 enum Room { COMMON, DORM, GENERATOR, WORKSHOP, UTILITY, AIRLOCK, STAIRWELL }
 
@@ -35,12 +36,35 @@ var doors: Array = []    # BlastDoor: [0] airlock <-> stairwell, [1] the exit on
 var lights: LightGroups
 var gauges: GaugePanel
 var layout: GridLayout
+var generator: GeneratorSet
+var scrubber: AirScrubber
+var purifier: WaterPurifier
+var bunks: Array[Hotspot] = []
+var stash_items: Array[Pickup] = []
+var _flick_t := 0.0
 
 var _asm: KitAssembler
 var _lamps: Array = []
+var _stash_shelves: Array[Transform3D] = []
+
+const SHELF_LEVELS := [1.08, 0.6, 1.56, 0.12]   # eye level first (kit_bunker SHELF_LEVELS)
 
 
 var build_msec := 0
+
+
+## The air you breathe at home is the bunker's (Systems); no radiation gets in here.
+func air_at(_p: Vector3) -> float:
+	return Systems.air
+
+
+func dose_rate_at(_p: Vector3) -> float:
+	return 0.0
+
+
+## Where you come to after blacking out: beside your bunk.
+func bed_position() -> Vector3:
+	return Vector3(10.6, 0.05, 2.9)
 
 
 ## Light where you stand, for your hands.
@@ -69,12 +93,18 @@ func _ready() -> void:
 	_utility()
 	_airlock()
 	_blast_doors()
+	_lay_out_stash()
 	_asm.build(self, _lamps, layout.ao, layout.sees)
 	triangle_total += _asm.triangles
 	draw_calls += _asm.draw_calls
 	lights.set_flicker(Room.GENERATOR, 0.6)
 	lights.set_flicker(Room.UTILITY, 0.35)
 	lights.set_flicker(Room.STAIRWELL, 0.3)
+	# The switches are where you left them; the power is whatever the machinery says.
+	for g: int in switches:
+		var on: bool = Systems.lights_on[g]
+		switches[g].set_on(on, false)
+		lights.set_state(g, on)
 	build_msec = Time.get_ticks_msec() - t0
 	print("Home bunker: %d tris, %d draw calls, built in %d ms" % [triangle_total, draw_calls, build_msec])
 
@@ -143,11 +173,12 @@ func _pipe_line(line: Array, side: int) -> void:
 
 
 ## Furniture standing with its back against a wall.
-func _against(piece: String, c: Vector2i, side: int, along: float, depth: float, turn := 0.0) -> void:
+func _against(piece: String, c: Vector2i, side: int, along: float, depth: float, turn := 0.0) -> Transform3D:
 	var room := layout.room_of(c)
 	var xf := layout.wall_frame(c, side, layout.floor_of(c)) * Transform3D(
 		Basis(Vector3.UP, turn), Vector3(along, 0, GridLayout.HALF_WALL + depth * 0.5 + 0.01))
 	layout.register(piece, _asm.add(piece, xf, room, _variant(room)), room, "floor")
+	return xf
 
 
 ## Furniture anywhere on the floor.
@@ -203,7 +234,9 @@ func _switch(c: Vector2i, side: int, along: float) -> void:
 	sw.setup(_asm, xf, room, _variant(room), layout.group_of(room))
 	add_child(sw)
 	switches[sw.group] = sw
-	sw.toggled.connect(func(on: bool) -> void: lights.set_on(sw.group, on))
+	sw.toggled.connect(func(on: bool) -> void:
+		lights.set_on(sw.group, on)
+		Systems.lights_on[sw.group] = on)
 
 
 # --------------------------------------------------------------------------- rooms
@@ -243,8 +276,14 @@ func _dorm() -> void:
 	var r := Room.DORM
 	# A bunk is 2 m long and a wall between corners is 3.7 m: one on the east wall, one
 	# on the south wall, lockers clear of the door.
-	_against("bunk", Vector2i(5, 1), E, 0.2, 0.95, -PI / 2)
-	_against("bunk", Vector2i(4, 2), S, -0.3, 0.95, -PI / 2)
+	for xf: Transform3D in [_against("bunk", Vector2i(5, 1), E, 0.2, 0.95, -PI / 2),
+			_against("bunk", Vector2i(4, 2), S, -0.3, 0.95, -PI / 2)]:
+		# The lower bunk: tap it to sleep.
+		# (a little proud of the bunk's own collision box so it's the first thing a tap meets)
+		var bed := Hotspot.make(self, Vector3(1.25, 0.85, 2.08), Vector3.ZERO, "point")
+		bed.transform = xf * Transform3D(Basis(), Vector3(0, 0.6, 0))
+		bed.on_interact = func(_by: Node) -> void: sleep_requested.emit()
+		bunks.append(bed)
 	_against("locker", Vector2i(4, 1), N, 0.45, 0.5)
 	_against("locker", Vector2i(4, 1), N, 0.97, 0.5)
 	_floor_item("crate_small", r, Vector3(11.5, 0, 5.45), 4)
@@ -255,7 +294,12 @@ func _dorm() -> void:
 
 func _generator() -> void:
 	var r := Room.GENERATOR
-	_floor_item("generator", r, Vector3(-0.2, 0, 4.0))
+	var gxf := Transform3D(Basis(), Vector3(-0.2, 0, 4.0))
+	generator = GeneratorSet.new()
+	generator.name = "Generator"
+	add_child(generator)
+	generator.setup(_asm, gxf, r, _variant(r))
+	layout.register("generator", gxf * KitLibrary.bounds("generator"), r, "floor")
 	_floor_item("drum", r, Vector3(-1.4, 0, 2.62))
 	_floor_item("drum", r, Vector3(-0.75, 0, 2.62))
 	_floor_item("drum", r, Vector3(-1.4, 0, 5.5))
@@ -274,8 +318,8 @@ func _generator() -> void:
 func _workshop() -> void:
 	var r := Room.WORKSHOP
 	_against("workbench", Vector2i(1, 3), S, -0.15, 0.8)
-	_against("shelf", Vector2i(1, 3), N, -0.3, 0.45)
-	_against("shelf", Vector2i(2, 3), S, 0.4, 0.45)
+	_stash_shelves.append(_against("shelf_empty", Vector2i(1, 3), N, -0.3, 0.45))
+	_stash_shelves.append(_against("shelf_empty", Vector2i(2, 3), S, 0.4, 0.45))
 	_floor_item("crate_small", r, Vector3(5.55, 0, 7.5), -12)
 	_ceiling_lamp(r, 4.0, 7.0)
 	_switch(Vector2i(1, 3), N, 0.75)
@@ -283,8 +327,17 @@ func _workshop() -> void:
 
 func _utility() -> void:
 	var r := Room.UTILITY
-	_floor_item("water_tank", r, Vector3(9.3, 0, 7.1), -90)
-	_wall_item("air_filter", Vector2i(3, 3), S)
+	_floor_item("water_tank", r, Vector3(9.25, 0, 7.33), -90)
+	var sxf := _wall_item("scrubber", Vector2i(3, 3), S)
+	scrubber = AirScrubber.new()
+	scrubber.name = "AirScrubber"
+	add_child(scrubber)
+	scrubber.setup(_asm, sxf, r, _variant(r))
+	var pxf := _wall_item("purifier", Vector2i(4, 3), E, -0.52)
+	purifier = WaterPurifier.new()
+	purifier.name = "WaterPurifier"
+	add_child(purifier)
+	purifier.setup(_asm, pxf, r, _variant(r))
 	_wall_item("pipe_drop", Vector2i(4, 3), N, -0.35)
 	_wall_item("vent", Vector2i(3, 3), W)
 	_ceiling_lamp(r, 7.6, 7.0)
@@ -310,6 +363,70 @@ func _blast_doors() -> void:
 			door.exit_requested.connect(func() -> void: travel.emit("derelict"))
 		doors.append(door)
 		wheels.append_array(door.wheels)
+
+
+## What you keep at home, laid out on the workshop shelves: one real item per thing you
+## have (Game.stash), left to right along each shelf, eye level first.
+func _lay_out_stash() -> void:
+	var ids: Array = Game.stash.keys()
+	ids.sort()
+	var queue: Array[String] = []
+	for id: String in ids:
+		for k in int(Game.stash[id]):
+			queue.append(id)
+	var room := Room.WORKSHOP
+	for shelf: Transform3D in _stash_shelves:
+		for y: float in SHELF_LEVELS:
+			var x := -0.44
+			while not queue.is_empty():
+				var b := KitLibrary.bounds(Items.piece(queue[0]))
+				var w := maxf(b.size.x, 0.06)
+				if x + w > 0.45:
+					break
+				var at := shelf * Transform3D(Basis(), Vector3(x + w * 0.5 - b.get_center().x, y + 0.017, 0.02 - b.get_center().z))
+				_stash_item(queue.pop_front(), at, room)
+				x += w + 0.035
+	# Whatever doesn't fit goes on the floor in front of the bench.
+	var i := 0
+	while not queue.is_empty():
+		_stash_item(queue.pop_front(), Transform3D(Basis(), Vector3(2.6 + (i % 6) * 0.3, 0.0, 6.9 - (i / 6) * 0.3)), room)
+		i += 1
+
+
+func _stash_item(id: String, xf: Transform3D, room: int) -> void:
+	var pk := Pickup.new()
+	pk.name = "Stash_%s_%d" % [id, stash_items.size()]
+	pk.setup(_asm, xf, room, _variant(room), id)
+	pk.stash = true
+	add_child(pk)
+	stash_items.append(pk)
+
+
+## An item made now (taking off the gas mask puts it in your hand), lit like the rest.
+func spawn_item(id: String, xf: Transform3D) -> Pickup:
+	var asm := KitAssembler.new()
+	var pk := Pickup.new()
+	var room := layout.room_of(Vector2i(floori(xf.origin.x / GridLayout.CELL), floori(xf.origin.z / GridLayout.CELL)))
+	pk.setup(asm, xf, maxi(room, 0), "clean", id)
+	pk.stash = Game.location == "home" and Game.stash.has(id)
+	add_child(pk)
+	asm.build_loose(_lamps, layout.ao, layout.sees)
+	return pk
+
+
+## The lights follow the power: out with it, sagging and stuttering on a flat battery.
+func _process(delta: float) -> void:
+	var m := 1.0
+	if not Systems.powered:
+		m = 0.0
+	elif Systems.low_power():
+		_flick_t -= delta
+		if _flick_t <= 0.0:
+			_flick_t = randf_range(0.04, 0.5)
+			m = randf_range(0.15, 0.75) if randf() < 0.35 else randf_range(0.55, 0.8)
+			lights.master = m
+		return
+	lights.master = move_toward(lights.master, m, delta * 3.0)
 
 
 func _environment() -> void:

@@ -273,6 +273,34 @@
    "anchors": {},
    "tris": 208
   },
+  "scrubber_cartridge": {
+   "kind": "item",
+   "bounds": [
+    -0.0975,
+    0.0,
+    -0.0975,
+    0.195,
+    0.3675,
+    0.195
+   ],
+   "collide": [],
+   "anchors": {},
+   "tris": 376
+  },
+  "purifier_filter": {
+   "kind": "item",
+   "bounds": [
+    -0.0425,
+    0.0,
+    -0.0404,
+    0.085,
+    0.2625,
+    0.0808
+   ],
+   "collide": [],
+   "anchors": {},
+   "tris": 216
+  },
   "scrap": {
    "kind": "item",
    "bounds": [
@@ -469,5 +497,6 @@
    "anchors": {},
    "tris": 48
   }
- }
+ },
+ "fine": []
 }

@@ -92,17 +92,33 @@ def badge(r, px):
     return _rust(img, r, px, 31)
 
 
+def gauze(r, px):
+    """Bandage: off-white cotton weave in wrapped layers, grubby, a dried stain."""
+    img, xx, yy = _canvas(px, "#d9d2bf")
+    weave = (np.sin(xx * math.tau * 24) * np.sin(yy * math.tau * 24)) * 0.5 + 0.5
+    img = img * (0.86 + 0.14 * weave)[..., None]
+    layer = np.abs(((yy * 3 + xx * 0.5) % 1.0) - 0.5) < 0.03
+    img[layer] = img[layer] * 0.72
+    dirt = np.exp(-(((xx - 0.3) ** 2) / 0.02 + ((yy - 0.7) ** 2) / 0.01))
+    img = img * (1 - 0.35 * dirt[..., None]) + _hex("#6a5a44") * 0.35 * dirt[..., None]
+    stain = np.exp(-(((xx - 0.7) ** 2) / 0.006 + ((yy - 0.35) ** 2) / 0.01))
+    img = img * (1 - 0.6 * stain[..., None]) + _hex("#5a1a10") * 0.6 * stain[..., None]
+    return np.clip(img, 0, 1)
+
+
 CELLS = {
     "strap":      (0, 0, (0.2, 0.2), "tile", False, strap),
     "steel":      (1, 0, (0.2, 0.2), "tile", True, IM.steel),
     "plastic":    (2, 0, (0.2, 0.2), "tile", False, IM.black_plastic),
     "watch_face": (3, 0, (1.0, 1.0), "fill", False, None),
     "badge":      (4, 0, (1.0, 1.0), "fill", False, None),
+    "gauze":      (5, 0, (0.12, 0.12), "tile", False, None),
 }
 # Instrument faces get finer texels than the world (they have to be read): the game divides
 # their density by this.
 FINE = {"watch_face": 10.0, "badge": 5.0}
-KIT = kitlib.Kit("body", CELLS, drawn={"watch_face": lambda r, px: watch_face(r, px), "badge": badge}, grid=8)
+KIT = kitlib.Kit("body", CELLS, drawn={"watch_face": lambda r, px: watch_face(r, px), "badge": badge, "gauze": gauze},
+                 grid=8)
 
 
 # =========================================================================== watch
@@ -194,6 +210,22 @@ def build_watch(me):
     return p, extras
 
 
+def build_bandage(me, name):
+    """A bandage wrapped round the forearm below the elbow: a few uneven turns, a little
+    proud of the skin, the loose end tucked. Shown only while you're bandaged."""
+    p = Gear(name)
+    z0, z1 = -0.248, -0.172
+    turns = 4
+    secs = []
+    for k in range(turns * 2 + 1):
+        z = z0 + (z1 - z0) * k / (turns * 2)
+        cy, hw, hh = girth(me, z)
+        lump = 0.0025 + 0.0012 * (k % 2)
+        secs.append(((0.0, cy, z), hw + lump, hh + lump))
+    loft(p, secs, "gauze", sides=12)
+    return p
+
+
 # =========================================================================== skin
 
 def mirror(obj, name):
@@ -253,7 +285,7 @@ def build_arms():
     AP.unwrap(right)
     img, _ = AP.paint_skin(right)
     skin_path = os.path.join(KIT.out, "body_skin.png")
-    Image.fromarray((img * 255 + 0.5).astype(np.uint8)).save(skin_path)
+    Image.fromarray((img * 255 + 0.5).astype(np.uint8), "RGBA").save(skin_path)
     print("skin ->", skin_path)
     density = {g: round(AP.texel_density(right, group=g), 1) for g in ("hand", "forearm", "sleeve")}
     left = mirror(right, "arm_l")
@@ -269,6 +301,9 @@ def build_arms():
         bones = AM.bone_list(sx)
         weigh(obj, bones, AM.vertex_weights(obj.data, bones))
         extras = {}
+        bobj = kitlib.to_object(KIT, build_bandage(obj.data, "bandage_" + side), mats)
+        bobj.name = "bandage_" + side
+        weigh(bobj, ["forearm"], [{"forearm": 1.0}] * len(bobj.data.vertices))
         if side == "l":
             gear, extras = build_watch(obj.data)
             gobj = kitlib.to_object(KIT, gear, mats)
@@ -277,16 +312,17 @@ def build_arms():
                 o.select_set(o in (obj, gobj))
             bpy.context.view_layer.objects.active = obj
             bpy.ops.object.join()
-        built.append((side, obj, bones, extras))
-    kitlib.bake_ao([b[1] for b in built], distance=0.06)
+        built.append((side, obj, bones, extras, bobj))
+    kitlib.bake_ao([b[1] for b in built] + [b[4] for b in built], distance=0.06)
 
     objs = []
-    for side, obj, bones, extras in built:
+    for side, obj, bones, extras, bobj in built:
         rig = make_rig("rig_" + side, bones)
-        obj.parent = rig
-        mod = obj.modifiers.new("Armature", "ARMATURE")
-        mod.object = rig
-        objs += [rig, obj]
+        for o in (obj, bobj):
+            o.parent = rig
+            mod = o.modifiers.new("Armature", "ARMATURE")
+            mod.object = rig
+        objs += [rig, obj, bobj]
         tris = sum(len(poly.vertices) - 2 for poly in obj.data.polygons)
         sx = 1.0 if side == "r" else -1.0
         print(f"  arm_{side}: {tris} tris, {len(bones)} bones")

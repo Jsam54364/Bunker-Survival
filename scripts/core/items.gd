@@ -1,23 +1,25 @@
 class_name Items
 ## Every loot item: display name and the kit piece it looks like. Rare items get more
-## common the deeper into a derelict you go.
+## common the deeper into a derelict you go. "use": what it does for you when you use it
+## on yourself (Vitals.use); "machine": the home machine it goes into (fuel, cartridges,
+## filters, tablets).
 
 const DB := {
 	# food & water
-	"can_food": {"name": "Canned food", "piece": "can_food", "kind": "food"},
-	"water_bottle": {"name": "Bottled water", "piece": "water_bottle", "kind": "water"},
-	"ration_bar": {"name": "Ration bar", "piece": "ration_bar", "kind": "food"},
-	"preserves_jar": {"name": "Jar of preserves", "piece": "preserves_jar", "kind": "food"},
-	"canteen": {"name": "Canteen", "piece": "canteen", "kind": "water"},
-	"purification_tabs": {"name": "Purification tablets", "piece": "purification_tabs", "kind": "water"},
+	"can_food": {"name": "Canned food", "piece": "can_food", "kind": "food", "use": {"eat": 0.45}},
+	"water_bottle": {"name": "Bottled water", "piece": "water_bottle", "kind": "water", "use": {"drink": 0.45}},
+	"ration_bar": {"name": "Ration bar", "piece": "ration_bar", "kind": "food", "use": {"eat": 0.3}},
+	"preserves_jar": {"name": "Jar of preserves", "piece": "preserves_jar", "kind": "food", "use": {"eat": 0.35, "drink": 0.05}},
+	"canteen": {"name": "Canteen", "piece": "canteen", "kind": "water", "use": {"drink": 0.6}},
+	"purification_tabs": {"name": "Purification tablets", "piece": "purification_tabs", "kind": "water", "machine": "purifier"},
 	# medical
-	"bandage": {"name": "Bandage", "piece": "bandage", "kind": "medical"},
-	"pills": {"name": "Painkillers", "piece": "pills", "kind": "medical"},
-	"medkit": {"name": "First-aid kit", "piece": "medkit", "kind": "medical", "rare": true},
-	"antiseptic": {"name": "Antiseptic", "piece": "antiseptic", "kind": "medical"},
-	"iodine_tablets": {"name": "Iodine tablets", "piece": "iodine_tablets", "kind": "medical"},
-	"filter_cartridge": {"name": "Gas mask filter", "piece": "filter_cartridge", "kind": "medical", "rare": true},
-	"gas_mask": {"name": "Gas mask", "piece": "gas_mask", "kind": "medical", "rare": true},
+	"bandage": {"name": "Bandage", "piece": "bandage", "kind": "medical", "use": {"bandage": true}},
+	"pills": {"name": "Painkillers", "piece": "pills", "kind": "medical", "use": {"painkiller": 8.0}},
+	"medkit": {"name": "First-aid kit", "piece": "medkit", "kind": "medical", "rare": true, "use": {"heal": 0.35, "bandage": true}},
+	"antiseptic": {"name": "Antiseptic", "piece": "antiseptic", "kind": "medical", "use": {"heal": 0.12}},
+	"iodine_tablets": {"name": "Iodine tablets", "piece": "iodine_tablets", "kind": "medical", "use": {"iodine": 24.0}},
+	"filter_cartridge": {"name": "Gas mask filter", "piece": "filter_cartridge", "kind": "medical", "rare": true, "use": {"mask_filter": true}},
+	"gas_mask": {"name": "Gas mask", "piece": "gas_mask", "kind": "medical", "rare": true, "use": {"mask": true, "filter": 0.6}},
 	# power & light
 	"battery": {"name": "Battery", "piece": "battery", "kind": "power"},
 	"light_bulb": {"name": "Light bulb", "piece": "light_bulb", "kind": "power"},
@@ -25,7 +27,9 @@ const DB := {
 	"candle": {"name": "Candle", "piece": "candle", "kind": "power"},
 	"matches": {"name": "Matches", "piece": "matches", "kind": "power"},
 	"radio_valve": {"name": "Radio valve", "piece": "radio_valve", "kind": "power", "rare": true},
-	"fuel_can": {"name": "Fuel can", "piece": "fuel_can", "kind": "power", "rare": true},
+	"scrubber_cartridge": {"name": "Scrubber cartridge", "piece": "scrubber_cartridge", "kind": "power", "machine": "scrubber"},
+	"purifier_filter": {"name": "Purifier filter", "piece": "purifier_filter", "kind": "water", "machine": "purifier"},
+	"fuel_can": {"name": "Fuel can", "piece": "fuel_can", "kind": "power", "machine": "generator"},
 	# tools & materials
 	"scrap": {"name": "Scrap metal", "piece": "scrap", "kind": "material"},
 	"parts": {"name": "Electrical parts", "piece": "parts", "kind": "material"},
@@ -69,3 +73,11 @@ static func describe(counts: Dictionary) -> String:
 		var n: int = counts[id]
 		parts.append(display_name(id) if n == 1 else "%d x %s" % [n, display_name(id)])
 	return ", ".join(parts)
+
+
+static func use_of(id: String) -> Dictionary:
+	return DB.get(id, {}).get("use", {})
+
+
+static func machine_of(id: String) -> String:
+	return DB.get(id, {}).get("machine", "")

@@ -311,3 +311,25 @@ def valve_glass(r, px):
         _box(img, xx, yy, cx - 0.09, 0.38, cx + 0.09, 0.9, "#6b6f69")
         _box(img, xx, yy, cx - 0.02, 0.3, cx + 0.02, 0.95, "#8f938c")
     return _done(img, r, px, 17)
+
+
+def lbl_scrubber(r, px):
+    """Scrubber cartridge band: olive with a cream stripe and a fan mark."""
+    img, xx, yy = _canvas(px, "#4b5236")
+    _box(img, xx, yy, 0, 0.3, 1, 0.7, "#d6cfb3")
+    dx, dy = (xx - 0.5) * 2.2, yy - 0.5
+    rr = np.hypot(dx, dy)
+    a = np.arctan2(dy, dx)
+    img[((rr < 0.15) & (np.sin(a * 3) > 0.3)) | (rr < 0.03)] = _hex("#1d1f17")
+    return _done(img, r, px, 21)
+
+
+def lbl_purifier(r, px):
+    """Purifier filter band: white with a blue drop."""
+    img, xx, yy = _canvas(px, "#e2e0d6")
+    _box(img, xx, yy, 0, 0, 1, 0.12, "#2c4e7a")
+    _box(img, xx, yy, 0, 0.88, 1, 1, "#2c4e7a")
+    d = ((xx - 0.5) * 2.0) ** 2 + ((yy - 0.6) / 0.6) ** 2 < 0.12 ** 2
+    tri = (yy > 0.32) & (yy < 0.56) & (np.abs(xx - 0.5) * 2.0 < (yy - 0.32) * 0.6)
+    img[d | tri] = _hex("#2a5c9a")
+    return _done(img, r, px, 22)

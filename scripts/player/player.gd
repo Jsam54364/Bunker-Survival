@@ -14,9 +14,11 @@ const PITCH_LIMIT := deg_to_rad(82.0)
 const PUSH_LAYER := 8          # loose physics items
 const PUSH_RADIUS := 0.42      # a little wider than the capsule: you shove things with your feet
 const PUSH_STRENGTH := 0.6
+const FALL_HURT := 5.6          # landing faster than this (m/s, about a 1.6 m drop) sprains an ankle
 
 var move_input := Vector2.ZERO   # x = strafe right, y = forward, length <= 1
 var speed_scale := 1.0           # wading through water slows you down
+var body_scale := 1.0            # tired, hungry, hurt, limping: Vitals.speed_factor()
 var yaw := 0.0
 var pitch := 0.0
 var flashlight_on := true
@@ -28,6 +30,10 @@ var _flash_aim := Vector3.FORWARD
 var _push_query: PhysicsShapeQueryParameters3D
 var _bob_phase := 0.0
 var _bob_amount := 0.0
+var breath_phase := 0.0          # inhale..exhale (the mask fogs on the exhale)
+var _flinch := Vector3.ZERO      # pitch kick, roll kick, drop
+var _flinch_t := 0.0
+var _flinch_kind := ""
 
 
 func _ready() -> void:
@@ -84,17 +90,22 @@ func _physics_process(delta: float) -> void:
 	rotation.y = yaw
 	var wish := global_transform.basis * Vector3(move_input.x, 0.0, -move_input.y)
 	wish.y = 0.0
-	var target := wish.limit_length(1.0) * SPEED * speed_scale
+	var target := wish.limit_length(1.0) * SPEED * speed_scale * body_scale
 	var flat := Vector3(velocity.x, 0.0, velocity.z)
 	var rate := ACCEL if target.length() > flat.length() else DECEL
 	flat = flat.move_toward(target, rate * delta)
 	velocity.x = flat.x
 	velocity.z = flat.z
+	var airborne := not is_on_floor()
 	if is_on_floor():
 		velocity.y = -0.5
 	else:
 		velocity.y -= GRAVITY * delta
+	var falling := velocity.y
 	move_and_slide()
+	# A long drop: you land badly.
+	if airborne and is_on_floor() and falling < -FALL_HURT:
+		Vitals.twist(clampf((-falling - FALL_HURT) / 3.0, 0.25, 0.9))
 	_shove_items()
 
 
@@ -126,9 +137,49 @@ func _process(delta: float) -> void:
 	var moving := clampf(speed / SPEED, 0.0, 1.0)
 	_bob_amount = lerpf(_bob_amount, moving, 1.0 - exp(-6.0 * delta))
 	_bob_phase = fmod(_bob_phase + delta * TAU * 0.95 * moving, TAU * 2.0)
-	camera.position = Vector3(sin(_bob_phase) * 0.014, absf(sin(_bob_phase)) * 0.028 - 0.014, 0.0) * _bob_amount
-	camera.rotation.z = sin(_bob_phase) * 0.005 * _bob_amount
+	# Limping: one step drops further than the other.
+	var limp := Vitals.limp()
+	var step := absf(sin(_bob_phase)) * 0.028 - 0.014
+	if limp > 0.0 and sin(_bob_phase) < 0.0:
+		step -= absf(sin(_bob_phase)) * 0.03 * limp
+	camera.position = Vector3(sin(_bob_phase) * 0.014, step, 0.0) * _bob_amount
+	camera.rotation.z = sin(_bob_phase) * (0.005 + 0.012 * limp) * _bob_amount
+	# Breathing: slow and slight normally, deep and fast when the air's bad or you're hurt.
+	var heave := Vitals.breathing()
+	breath_phase = fmod(breath_phase + delta * TAU * lerpf(0.22, 0.7, heave), TAU)
+	camera.position.y += sin(breath_phase) * lerpf(0.0025, 0.012, heave)
+	camera.rotation.x = sin(breath_phase) * lerpf(0.0015, 0.008, heave)
+	# A cough, a growling stomach, a cut: the view jerks.
+	if _flinch_t > 0.0:
+		_flinch_t = maxf(_flinch_t - delta, 0.0)
+		var k := _flinch_t
+		var f := _flinch
+		if _flinch_kind == "cough":
+			f *= absf(sin(k * 22.0))
+		camera.rotation.x += f.x * k
+		camera.rotation.z += f.y * k
+		camera.position.y -= f.z * k
 	_update_flashlight(delta)
+
+
+## Your body jerks the view: "cough", "growl", "cut", "sprain".
+func flinch(kind: String) -> void:
+	_flinch_kind = kind
+	match kind:
+		"cough":
+			_flinch = Vector3(-0.09, 0.0, 0.02)
+			_flinch_t = 1.1
+		"growl":
+			_flinch = Vector3(-0.12, 0.02, 0.03)
+			_flinch_t = 0.9
+		"cut":
+			_flinch = Vector3(0.06, 0.08, 0.02)
+			_flinch_t = 0.4
+		"sprain":
+			_flinch = Vector3(-0.1, -0.12, 0.25)
+			_flinch_t = 0.6
+		_:
+			_flinch_t = 0.0
 
 
 func _update_flashlight(delta: float) -> void:

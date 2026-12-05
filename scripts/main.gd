@@ -17,6 +17,12 @@ const INTERACT_RANGE := 2.6
 const TAP_SLOP := 10.0   # extra rays this many viewport pixels around a tap
 const HAND := Vector3(0.05, -0.2, -0.75)   # where a held item floats, in camera space
 const FLICK_MIN := 650.0   # finger speed (canvas units/s) at release that counts as a throw
+const SOLID_SLACK := 0.22  # a usable part this far inside something solid can still be tapped
+const MOUTH := Vector3(0.0, -0.09, -0.17)   # where food and drink go, camera space
+const FOREARM := Vector3(-0.12, -0.24, -0.32)   # where a bandage goes
+const USE_TEXT := {"eat": "You eat the %s.", "drink": "You drink the %s.", "bandage": "You bind the cut: the %s stops the bleeding.",
+	"treat": "You clean yourself up with the %s.", "pills": "You swallow some %s.", "mask": "You pull the %s on.",
+	"filter": "You screw a fresh filter onto the mask."}
 
 var world_vp: SubViewport
 var screen: TextureRect
@@ -41,6 +47,13 @@ var gesture: Object = null   # what your finger is working right now (lever, whe
 var _aim_tick := 0
 var _light_t := 0.0
 var _travelling := false
+var _out := false        # blacked out / asleep / passed out: no input
+var _blink_in := 5.0
+var _blink_t := -1.0
+var _blink_len := 0.2
+var _mask_w := 0.0
+var geiger: AudioStreamPlayer
+var clicks := 0          # Geiger clicks so far (tests)
 
 
 func _ready() -> void:
@@ -85,9 +98,19 @@ func _ready() -> void:
 	controls.gesture_move.connect(_on_gesture_move)
 	controls.gesture_end.connect(_on_gesture_end)
 	controls.left_tap.connect(func(_pos: Vector2) -> void:
-		if not get_tree().paused and not _travelling:
+		if not get_tree().paused and not _travelling and not _out:
 			viewmodel.set_watch(not viewmodel.watch_up))
 	controls.tap.connect(_on_tap)
+	controls.edge_swipe.connect(_mask_off)
+	Vitals.blackout.connect(_black_out)
+	Vitals.collapsed.connect(_pass_out)
+	Vitals.cue.connect(func(kind: String) -> void:
+		if not _out and not _travelling:
+			viewmodel.cue(kind)
+			player.flinch(kind))
+	Vitals.hurt.connect(func(kind: String) -> void:
+		player.flinch(kind)
+		Input.vibrate_handheld(60))
 	controls.hold.connect(func(pos: Vector2) -> void: _pending_holds.append(to_viewport(pos)))
 	controls.hold_released.connect(_on_hold_released)
 	ui.add_child(controls)
@@ -139,10 +162,18 @@ func _ready() -> void:
 	viewmodel.setup(player)
 	_load_level("home")
 
+	geiger = AudioStreamPlayer.new()
+	geiger.stream = _click_sound()
+	geiger.max_polyphony = 6
+	geiger.volume_db = -8.0
+	add_child(geiger)
+
 	Settings.changed.connect(_apply_settings)
 	_apply_settings("")
 	get_tree().create_timer(2.5, false).timeout.connect(func() -> void:
-		Hints.say("Tap the left side of the screen to check your watch.\nLevers, wheels and bolts: put your finger on them and drag.", 6.0))
+		Hints.say("Tap the left side of the screen to check your watch.\nLevers, wheels and bolts: put your finger on them and drag.", 6.0)
+		get_tree().create_timer(7.0, false).timeout.connect(func() -> void:
+			Hints.say("The battery's running down: start the generator (west of here) with its pull-start.\nPick things up and flick down to use them: eat, drink, refuel.", 7.0)))
 	get_viewport().size_changed.connect(_on_resize)
 	_on_resize()
 
@@ -159,6 +190,8 @@ func _load_level(kind: String) -> void:
 		level = DerelictBunker.new(Game.current_seed)
 		level.name = "Derelict"
 	level.travel.connect(travel)
+	if level.has_signal("sleep_requested"):
+		level.sleep_requested.connect(sleep)
 	world_vp.add_child(level)
 	world_vp.move_child(level, 0)
 	player.velocity = Vector3.ZERO
@@ -225,7 +258,8 @@ func _apply_settings(_key: String) -> void:
 
 func _process(delta: float) -> void:
 	if not get_tree().paused:
-		player.move_input = controls.move_vector
+		_body_fx(delta)
+		player.move_input = Vector2.ZERO if _out else controls.move_vector
 	if fps_label.visible:
 		fps_label.text = "%d fps  ·  %d tris  ·  %d draws  ·  %d rooms in view" % [Engine.get_frames_per_second(),
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
@@ -239,6 +273,63 @@ func _process(delta: float) -> void:
 	var idle := (Time.get_ticks_msec() - controls.last_touch_msec) / 1000.0
 	var target_alpha := 0.55 if idle < 3.0 else 0.18
 	pause_button.modulate.a = move_toward(pause_button.modulate.a, target_alpha, delta * 1.5)
+
+
+## How you're doing, shown the only way it is: through your eyes, and a Geiger counter
+## clicking faster near radiation.
+func _body_fx(delta: float) -> void:
+	post.set_shader_parameter(&"desat", Vitals.desaturation())
+	post.set_shader_parameter(&"blur", Vitals.blur())
+	post.set_shader_parameter(&"dark", Vitals.darkness())
+	post.set_shader_parameter(&"wobble", Vitals.sickness())
+	_mask_w = move_toward(_mask_w, 1.0 if Vitals.mask_on else 0.0, delta * 2.5)
+	post.set_shader_parameter(&"mask", _mask_w)
+	var exhale := maxf(sin(player.breath_phase), 0.0)
+	var fog := (1.0 - Vitals.mask_filter) * 0.85 + exhale * (0.06 + 0.12 * Vitals.breathing())
+	post.set_shader_parameter(&"mask_fog", clampf(fog, 0.0, 1.0))
+	post.set_shader_parameter(&"mask_crack", Vitals.mask_cracked)
+	# Heavy blinks when you're worn out: slower and longer the more tired you are.
+	var drowsy := Vitals.drowsy()
+	var lids := 0.0
+	if _blink_t >= 0.0:
+		_blink_t += delta / _blink_len
+		lids = sin(clampf(_blink_t, 0.0, 1.0) * PI)
+		if _blink_t >= 1.0:
+			_blink_t = -1.0
+	elif drowsy > 0.0:
+		_blink_in -= delta
+		if _blink_in <= 0.0:
+			_blink_t = 0.0
+			_blink_len = lerpf(0.25, 1.6, drowsy)
+			_blink_in = lerpf(9.0, 2.5, drowsy) * randf_range(0.6, 1.4)
+	post.set_shader_parameter(&"lids", lids * lerpf(0.55, 1.0, drowsy))
+	# Geiger: a click now and then anywhere, a rattle in a hot spot.
+	var rate := 0.04 + Vitals.env_dose * 0.35
+	var n := rate * delta
+	while n > 0.0:
+		if randf() < minf(n, 1.0):
+			geiger.play()
+			clicks += 1
+		n -= 1.0
+
+
+static func _click_sound() -> AudioStreamWAV:
+	var rate := 22050
+	var n := int(rate * 0.008)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in n:
+		var t := float(i) / rate
+		var v := (rng.randf_range(-1.0, 1.0) * 0.65 + sin(t * TAU * 3300.0) * 0.35) * exp(-t * 700.0)
+		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 24000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.stereo = false
+	w.data = data
+	return w
 
 
 ## Screen position (canvas units) -> world viewport pixel.
@@ -257,7 +348,10 @@ func _on_hold_released(flick: Vector2) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if get_tree().paused or _travelling:
+	_feel_world()
+	if get_tree().paused or _travelling or _out:
+		_pending_taps.clear()
+		_pending_holds.clear()
 		return
 	if not is_instance_valid(held) or not held.held:
 		held = null
@@ -294,6 +388,17 @@ func _physics_process(_delta: float) -> void:
 			Input.vibrate_handheld(18)
 
 
+## What your body gets from where you stand (air, radiation), and what it can do.
+func _feel_world() -> void:
+	if not level:
+		return
+	var at := player.camera.global_position
+	Vitals.env_air = level.air_at(at) if level.has_method("air_at") else 1.0
+	Vitals.env_dose = level.dose_rate_at(at) if level.has_method("dose_rate_at") else 0.0
+	player.body_scale = Vitals.speed_factor()
+	player.move_input = Vector2.ZERO if _out else player.move_input
+
+
 ## The hand shape for something usable ("" for nothing).
 func pose_of(target: Object) -> String:
 	if target == null:
@@ -305,7 +410,7 @@ func pose_of(target: Object) -> String:
 
 ## A right-half touch is starting: if it lands on something worked by hand, it's a gesture.
 func _claim_gesture(pos: Vector2) -> bool:
-	if get_tree().paused or _travelling or held:
+	if get_tree().paused or _travelling or held or _out:
 		return false
 	var vp := to_viewport(pos)
 	var target := pick(vp)
@@ -347,6 +452,9 @@ func _grip(vp: Vector2) -> void:
 ## Let go of the held item: a fast flick throws it where you're looking, harder the faster
 ## the flick; otherwise it just drops.
 func _throw_or_drop(flick: Vector2) -> void:
+	if flick.y > FLICK_MIN * 0.8 and flick.y > absf(flick.x) * 1.2:
+		_use_held()
+		return
 	var throw := Vector3.ZERO
 	if flick.length() > FLICK_MIN:
 		var speed := clampf(remap(flick.length(), FLICK_MIN, 3200.0, 3.5, 8.5), 3.5, 8.5) / sqrt(maxf(held.mass, 1.0))
@@ -355,25 +463,199 @@ func _throw_or_drop(flick: Vector2) -> void:
 	held = null
 
 
+## The held item flicked down: into the machine you're looking at if it takes it,
+## otherwise on yourself (eat, drink, bandage, pills, the gas mask and its filters).
+func _use_held() -> void:
+	var p := held
+	held = null
+	var id := p.item_id
+	var centre := Vector2(world_vp.size) * 0.5
+	var target := pick(centre, p)
+	if target and target.has_method("accepts") and target.accepts(id):
+		viewmodel.reach(centre, "grip")
+		if not target.use_item(id, p):
+			p.release()
+		return
+	var had_filter := Vitals.mask_filter
+	var what := Vitals.use(id)
+	if what == "":
+		p.release()
+		var machine := Items.machine_of(id)
+		if id == "gas_mask":
+			Hints.say("You're already wearing a gas mask.")
+		elif id == "filter_cartridge":
+			Hints.say("Put the gas mask on first, then flick the filter down to screw it on.")
+		elif machine != "":
+			Hints.say("That goes in the %s: look at it and flick it down there." % {"generator": "generator", "scrubber": "air scrubber", "purifier": "water purifier"}[machine])
+		else:
+			Hints.say("You can't use that on its own.")
+		return
+	if what == "mask" and p.has_meta("filter"):
+		Vitals.mask_filter = float(p.get_meta("filter"))
+	elif what == "mask":
+		Vitals.mask_filter = maxf(had_filter if Game.location == "home" and had_filter > 0.0 else 0.0, 0.6)
+	var to := player.camera.global_transform * Transform3D(Basis(), FOREARM if what in ["bandage", "treat"] else MOUTH)
+	p.consume(to, 0.35)
+	viewmodel.cue(what)
+	Hints.say(USE_TEXT[what] % Items.display_name(id).to_lower())
+	Input.vibrate_handheld(20)
+
+
+## Pull the gas mask off (swipe down from the top edge): it drops in front of you.
+func _mask_off() -> void:
+	if not Vitals.mask_on or _out or _travelling or not level.has_method("spawn_item"):
+		return
+	Vitals.mask_on = false
+	if Game.location == "home":
+		Game.stash["gas_mask"] = Game.stash.get("gas_mask", 0) + 1
+	var pk: Pickup = level.spawn_item("gas_mask", player.camera.global_transform * Transform3D(Basis(), HAND))
+	pk.set_meta("filter", Vitals.mask_filter)
+	pk.linear_velocity = -player.camera.global_transform.basis.z * 0.6
+	Hints.say("You pull the gas mask off.")
+
+
+# ---------------------------------------------------------------------------- sleep and blacking out
+
+func _fade_to(a: float, seconds: float) -> void:
+	var tw := create_tween()
+	tw.tween_property(fade, "color:a", a, seconds)
+	await tw.finished
+
+
+func _stop_hands() -> void:
+	controls.release_all()
+	if held:
+		held.release()
+	held = null
+	gesture = null
+	viewmodel.unfollow()
+	viewmodel.set_watch(false)
+
+
+## Sleep in your bunk: until you're rested (at least an hour, at most nine), unless your
+## body wakes you (bleeding out, choking).
+func sleep() -> void:
+	if _out or _travelling:
+		return
+	_out = true
+	_stop_hands()
+	await _fade_to(1.0, 0.9)
+	Vitals.asleep = true
+	var slept := 0.0
+	while slept < 540.0 and (Vitals.energy < 0.98 or slept < 60.0):
+		Game.pass_time(10.0)
+		slept += 10.0
+		if Vitals.health < 0.12 or Vitals.choke > 0.25:
+			break
+	Vitals.asleep = false
+	await get_tree().process_frame
+	await _fade_to(0.0, 1.2)
+	_out = false
+	var woke := "You wake, gasping: the air's gone bad." if Vitals.choke > 0.25 else "You slept %d hours." % roundi(slept / 60.0)
+	Hints.say("%s It's %s." % [woke, Game.clock_text()], 4.0)
+
+
+## Too tired to stand: you drop where you are and sleep until you can go on.
+func _pass_out() -> void:
+	if _out or _travelling:
+		return
+	_out = true
+	_stop_hands()
+	await _fade_to(1.0, 2.0)
+	Vitals.asleep = true
+	var slept := 0.0
+	while Vitals.energy < 0.35 and slept < 600.0 and Vitals.health > 0.0:
+		Game.pass_time(10.0)
+		slept += 10.0
+	Vitals.asleep = false
+	await _fade_to(0.0, 1.5)
+	_out = false
+	Hints.say("You passed out from exhaustion. %d hours gone; it's %s." % [roundi(slept / 60.0), Game.clock_text()], 4.0)
+
+
+## Health gone: you black out and come to in your bunk at home, hours later. Anything you
+## were carrying on a run is lost.
+func _black_out() -> void:
+	while _travelling:
+		await get_tree().process_frame
+	_out = true
+	_stop_hands()
+	await _fade_to(1.0, 1.6)
+	var lost := {}
+	if Game.location != "home":
+		lost = Game.lose_run()
+	_load_level("home")
+	Vitals.asleep = true
+	Game.pass_time(8.0 * 60.0)
+	Vitals.asleep = false
+	Vitals.revive()
+	if level.has_method("bed_position"):
+		player.global_position = level.bed_position()
+	await get_tree().process_frame
+	await _fade_to(0.0, 2.0)
+	_out = false
+	var gone := Items.describe(lost)
+	Hints.say("You came to in your bunk, hours later. It's %s.%s" % [Game.clock_text(),
+		"\nWhat you were carrying is gone: %s." % gone if gone != "" else ""], 5.0)
+
+
 ## The usable thing under a viewport pixel, if any is in reach. Tries a few rays around
-## the point so small switches are easy to hit with a thumb.
-func pick(vp_pos: Vector2) -> Object:
+## the point so small switches are easy to hit with a thumb. Usable things (tap layer) may
+## sit a little inside solid ones (a machine's handle in its collision box), so a solid
+## only hides them if it's clearly in front.
+func pick(vp_pos: Vector2, ignore: Pickup = null) -> Object:
 	var cam := player.camera
+	var skip: Array[RID] = [player.get_rid()]
+	if ignore:
+		skip.append(ignore.get_rid())
+		var tap := ignore.get_node_or_null("Tap") as Area3D
+		if tap:
+			skip.append(tap.get_rid())
 	var space := player.get_world_3d().direct_space_state
 	for off in [Vector2.ZERO, Vector2(TAP_SLOP, 0), Vector2(-TAP_SLOP, 0), Vector2(0, TAP_SLOP), Vector2(0, -TAP_SLOP)]:
 		var from := cam.project_ray_origin(vp_pos + off)
 		var to := from + cam.project_ray_normal(vp_pos + off) * INTERACT_RANGE
-		var q := PhysicsRayQueryParameters3D.create(from, to, 1 | 2, [player.get_rid()])
+		var q := PhysicsRayQueryParameters3D.create(from, to, 2, skip)
 		q.collide_with_areas = true   # loose items are tapped through a slightly bigger area
 		var hit := space.intersect_ray(q)
 		if not hit:
 			continue
+		var solid := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1, skip))
+		if solid and from.distance_to(solid.position) < from.distance_to(hit.position) - SOLID_SLACK:
+			continue
 		var c: Object = hit.collider
 		if c is Area3D:
-			c = (c as Node).get_parent()
+			c = _nearest_item(space, q, hit, from, to)
 		if c.has_method("interact"):
 			return c
 	return null
+
+
+## Loose items' tap volumes overlap where they stand close (a stocked shelf): of the items
+## the ray passes within a few centimetres of each other, take the one it passes closest
+## to the middle of.
+func _nearest_item(space: PhysicsDirectSpaceState3D, q: PhysicsRayQueryParameters3D, first: Dictionary,
+		from: Vector3, to: Vector3) -> Object:
+	var dir := (to - from).normalized()
+	var best: Object = (first.collider as Node).get_parent()
+	var best_d := INF
+	var depth: float = from.distance_to(first.position)
+	var hit := first
+	for i in 6:
+		var owner_node := (hit.collider as Node).get_parent()
+		if owner_node is Pickup:
+			var c: Vector3 = (owner_node as Pickup).world_center()
+			var d := (c - from - dir * (c - from).dot(dir)).length()
+			if d < best_d:
+				best_d = d
+				best = owner_node
+		var ex := q.exclude
+		ex.append((hit.collider as CollisionObject3D).get_rid())
+		q.exclude = ex
+		hit = space.intersect_ray(q)
+		if not hit or not (hit.collider is Area3D) or from.distance_to(hit.position) > depth + 0.5:
+			break
+	return best
 
 
 func _unhandled_input(event: InputEvent) -> void:

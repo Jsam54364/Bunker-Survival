@@ -17,8 +17,11 @@ Every push to `main` builds a debug APK with GitHub Actions.
 - **Look:** swipe on the right half.
 - **Use things:** anything painted **yellow** can be used. Tap light switches, door handles and loose loot; your hand reaches for what you tap. Your hand at the bottom of the screen changes shape when you look at something usable (ready to grip, point or pinch).
 - **Work things by hand:** put your finger on it and drag. **Blast-door wheels:** circle your finger round the wheel (about a full turn, in as many strokes as you like). **Breaker levers:** drag the handle up. **Container bolts:** drag the bolt sideways and the lid springs open. A tap on these only budges them.
-- **Your watch:** tap the left side of the screen to raise your left wrist: the time, the day, and the dosimeter badge on the strap (its film darkens with radiation from Stage 5). Tap again to lower it. The clock runs a game minute every two seconds.
-- **Loose items are physics objects:** walk into them to shove them; **hold a finger** on one to pick it up in your hand (look around and walk while carrying it), lift your finger to drop it, or **flick and lift** to throw it.
+- **Your watch:** tap the left side of the screen to raise your left wrist: the time, the day, and the dosimeter badge on the strap (its film darkens with the radiation you take in). Tap again to lower it. The clock runs a game minute every two seconds.
+- **Loose items are physics objects:** walk into them to shove them; **hold a finger** on one to pick it up in your hand (look around and walk while carrying it), lift your finger to drop it, or **flick up and lift** to throw it.
+- **Use what you're holding: flick down** as you lift your finger. Looking at a machine that takes it, it goes in (a fuel can is poured into the generator, a cartridge into the air scrubber, a filter or purification tablets into the water purifier). Otherwise you use it on yourself: eat, drink, bandage a cut, take pills, put the gas mask on, screw a new filter onto the mask you're wearing.
+- **Gas mask off:** swipe down from the very top edge of the screen (right half). It drops in front of you.
+- **Sleep:** tap the lower bunk in the dormitory. You sleep until rested (one to nine hours) unless something wakes you.
 - **Runs:** the blast door at the top of the home stairwell leads to a derelict bunker. Find its logbook (in a strongbox in the deepest room) and leave through the door you came in by; what you carry goes into your stash at home.
 - **Pause / settings:** the faint **II** in the top-right corner, or the back button.
 
@@ -33,11 +36,36 @@ Every push to `main` builds a debug APK with GitHub Actions.
 - **Room culling through doorways** (`RoomCuller`): from where you stand, only your room and the rooms you can see through doorways (narrowing the view at each doorway, through as many as line up) are drawn; everything else moves to a render layer the camera skips. Shut doors and blast doors hide what's behind them; rooms behind rubble stay drawn (there are gaps over it). Loose items are put in whichever room they're in now. On average 2 of 15-20 derelict rooms are drawn. The smoke test checks it can't hide anything you could see: from 60 spots, rays through the screen (stopped by walls and shut doors) must only ever reach rooms that are drawn.
 - **Far plane at the fog:** nothing past where the fog is total is drawn.
 - **One render pass for the world and your arms** (no overlay viewport to clear and composite).
-- Measured with `perf_tour` (72 views over the home bunker and two derelicts): **41 → 18 draw calls and 11.1k → 5.6k triangles** per frame on average.
+- Measured with `perf_tour` (72 views over the home bunker and two derelicts): **46 → 21 draw calls and 11.3k → 5.7k triangles** per frame on average.
+
+## Survival
+
+Everything runs on the game clock, at home or away, and none of it is ever shown as a number.
+
+**You** get hungry, thirsty and tired; you can bleed, sprain an ankle, take in radiation and breathe bad air. You feel it:
+- **Hungry:** your stomach growls (your hand goes to it, the view dips) more often the emptier you are; hands tremble; slower walking.
+- **Thirsty:** dry coughs into your fist; colour drains from your sight; slower.
+- **Tired:** heavy blinks, slower and longer the more worn out you are; slower walking. At the end of your strength you pass out where you stand.
+- **Hurt:** colour drains, the edges darken and your sight blurs as health falls; shaking hands; heavy breathing. **Bleeding:** blood spreads on your arms from the wounds and you get weaker until you bandage it (the bandage shows on your right wrist).
+- **Sprain:** you limp (one step drops further) and walk slower until it heals; painkillers dull it.
+- **Radiation:** the Geiger counter's clicks quicken near a source; the badge on your watch strap darkens; past a point you get sick (the world wobbles, you weaken). Iodine tablets halve what you take in for a day.
+- **Bad air:** deep, fast breathing and coughing, darkness closing in, then real harm. The **gas mask** filters it: the world through two lenses, misting up from the edges as the filter wears out (and with each breath), a crack across a lens if it's damaged.
+- **Health gone:** you black out and come to in your bunk at home hours later. Whatever you were carrying on a run is lost.
+
+**The bunker** (gauges in the generator room show fuel, clean water, air and battery):
+- **Generator:** pull-start on the engine's front: put your finger on the yellow grip and drag it out hard; a cold engine may need a few pulls, a dry tank never catches. It shudders and its fan spins while it runs. The yellow switch on its end (facing the door) stops it. Refuel by flicking a fuel can down at it (a whole can has to fit).
+- **Battery:** every light and machine draws from it; the generator charges it. On a nearly flat battery the lights sag and stutter; flat, with the generator off, everything goes dark and the machines stop. Lights you leave on keep drawing while you're away.
+- **Air scrubber** (utility room): keeps the air breathable while it has power and its cartridge lasts. Switch, status lamp (green working, blinking amber when the cartridge is nearly spent), hatch for a new cartridge.
+- **Water purifier** (utility room): pumps water seeping into the cistern through its filter into the clean tank. Switch, status lamp, filter canister underneath. **Tap the tap to drink.** Purification tablets make a batch safe without power.
+- **The stash:** what you bring home is laid out on the workshop shelves, one real item for each thing you have. You start with a little food and water, a fuel can, a bandage, painkillers, a scrubber cartridge and a gas mask.
+
+**Derelicts** add hazards: rooms with foul air (the fog thickens and turns a sickly green-brown as you walk in: the flooded wing always, often the collapsed tunnel, now and then a deep sealed room), leaking waste drums sitting in a faint glowing slick, and torn sheet metal that cuts you if you walk into it. Fuel cans, scrubber cartridges and purifier filters turn up in storage, generator rooms and med bays.
+
+Sounds other than the Geiger counter (coughs, breathing, the generator's thump) come with Stage 8's audio pass.
 
 ## Diegetic UI
 
-No HUD. Your arms are bare, weathered forearms with the shirt sleeves rolled up past the elbow: one connected low-poly surface each (a quad cage smoothed by one level of subdivision, about 1,400 triangles, 17 bones), with a hand-painted 512 px skin texture shared by both arms (knuckle creases, nails with dirt under them, palm lines, tendons and veins, an old scratch, grime in the creases, the olive sleeve). Everything about them is made from scratch by the scripts here. They ride on the camera and are drawn in the world's own pass with their depth squeezed just past the near plane, so they never clip into walls and cost no extra render pass. They're lit by the light where you stand (the level samples its own lamps) and by your flashlight. Finger poses are blended per bone; the arms bob as you walk, sway against your look and breathe. The watch has real hands (dark steel with luminous paint that shows in the dark), a day window and the dosimeter film. In the generator room, an analogue panel shows generator fuel, water, air and battery, with needles on springs that quiver while the generator runs, and a red warning lamp over each that blinks when its reading is low. (Stage 5 drives these readings; for now they hold steady and the battery reads low.)
+No HUD (see Survival for how your body shows its state). Your arms are bare, weathered forearms with the shirt sleeves rolled up past the elbow: one connected low-poly surface each (a quad cage smoothed by one level of subdivision, about 1,400 triangles, 17 bones), with a hand-painted 512 px skin texture shared by both arms (knuckle creases, nails with dirt under them, palm lines, tendons and veins, an old scratch, grime in the creases, the olive sleeve). Everything about them is made from scratch by the scripts here. They ride on the camera and are drawn in the world's own pass with their depth squeezed just past the near plane, so they never clip into walls and cost no extra render pass. They're lit by the light where you stand (the level samples its own lamps) and by your flashlight. Finger poses are blended per bone; the arms bob as you walk, sway against your look and breathe. The watch has real hands (dark steel with luminous paint that shows in the dark), a day window and the dosimeter film. In the generator room, an analogue panel shows generator fuel, water, air and battery, with needles on springs that quiver while the generator runs, and a red warning lamp over each that blinks when its reading is low. They read the live machinery (see Survival).
 
 ## The bunker kit
 
@@ -61,7 +89,7 @@ Every plan is checked: nothing overlaps or pokes into a wall, every door has a c
 2. [x] Blender pipeline and first bunker kit (clean, rusted), hand-built home bunker
 3. [x] Procedural derelict-bunker generator (dressing, decay, loot), seed in settings
 4. [x] Diegetic UI core: hands, watch, interaction, gauges, physical gestures
-5. [ ] Survival stats and bunker machinery
+5. [x] Survival stats and bunker machinery
 6. [ ] Backpack, workbench crafting, auto-sketched map, journal, radio
 7. [ ] Surface zones, weather, day/night, threats
 8. [ ] Save/load, audio pass, physical title screen, polish and performance
@@ -76,8 +104,10 @@ scripts/ui/                touch controls, pause/settings menu
 scripts/world/             kit library, assembler, grid layout (+ placement and walk checks),
                            light groups, home bunker, derelict generator + builder, doors,
                            breakers, pickups, containers, water, mesh builder (light bake),
-                           room culler
-scripts/core/              settings, seeded RNG streams, run state (Game), item table
+                           room culler, the generator, air scrubber, water purifier, machine
+                           switches and status lamps, hotspots (usable parts of machines)
+scripts/core/              settings, seeded RNG streams, run state (Game), item table, the
+                           bunker's machinery (Systems), your body (Vitals)
 shaders/                   PS2 world/metal/emissive shaders, glow, blob shadow, post filter,
                            hands (viewmodel depth squeeze), watch digits
 tools/blender/             headless Blender asset scripts (pslib.py = texture helpers,
@@ -96,7 +126,7 @@ pip install bpy==5.3.0 pillow numpy
 python3 tools/blender/kit_bunker.py        # atlas + pieces (or: atlas / pieces)
 python3 tools/blender/kit_derelict.py      # med bay, armory, rubble, doors, containers
 python3 tools/blender/kit_items.py         # every loot item
-python3 tools/blender/kit_fixtures.py      # gauge panel, needles, warning lamps
+python3 tools/blender/kit_fixtures.py      # gauge panel, machinery parts, hazards
 python3 tools/blender/kit_body.py          # your arms (skinned, painted skin), the watch
 python3 tools/blender/shared_textures.py   # matcap
 ```
@@ -109,4 +139,5 @@ xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolutio
 xvfb-run -s "-screen 0 512x512x24" godot --rendering-driver opengl3 --resolution 384x384 res://scenes/tests/piece_gallery.tscn   # every piece, two views
 xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/hands_tour.tscn    # arms, poses, watch
 xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/perf_tour.tscn     # draw calls, culling on/off
+xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/survival_tour.tscn # machinery, body, hazards
 ```

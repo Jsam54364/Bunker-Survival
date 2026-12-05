@@ -23,6 +23,7 @@ Rng="*res://scripts/core/rng.gd"
 Game="*res://scripts/core/game.gd"
 Hints="*res://scripts/ui/hints.gd"
 Systems="*res://scripts/core/systems.gd"
+Vitals="*res://scripts/core/vitals.gd"
 
 [display]
 

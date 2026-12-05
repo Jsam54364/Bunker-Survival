@@ -392,6 +392,27 @@ def piece_shelf():
     return p
 
 
+def piece_shelf_empty():
+    """The stash shelving: the same steel unit with nothing on it (what you bring home is
+    laid out on it). Origin floor centre; back at z = -0.225; shelves at SHELF_LEVELS."""
+    p = P("shelf_empty")
+    w, d, h = 1.0, 0.45, 1.9
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            p.box((sx * (w / 2 - 0.02), h / 2, sz * (d / 2 - 0.02)), (0.04, h, 0.04), "olive", skip=("bottom",))
+    for y in SHELF_LEVELS:
+        p.box((0, y, 0), (w - 0.012, 0.03, d - 0.012), "olive", skip=())
+    p.box((0, h - 0.05, -d / 2 + 0.02), (w - 0.04, 0.05, 0.02), "olive")
+    for y in SHELF_LEVELS:
+        p.solid((0, y, 0), (w, 0.03, d))
+    for sx in (-1, 1):
+        p.solid((sx * (w / 2 - 0.02), h / 2, 0), (0.04, h, d))
+    return p
+
+
+SHELF_LEVELS = (0.12, 0.6, 1.08, 1.56)
+
+
 def piece_bunk():
     """Two-high bunk, 0.95 x 2.0 m. Origin floor centre, long side along z."""
     p = P("bunk")
@@ -459,14 +480,30 @@ def piece_generator():
     for k in range(4):
         p.tube((-0.55 + k * 0.2, 0.9, 0.12), (-0.55 + k * 0.2, 0.96, 0.12), 0.04, 6, "steel", caps=True)
     p.box((-0.84, 0.52, 0), (0.18, 0.8, 0.84), "steel", skip=("bottom",))
-    for k in range(7):
-        p.box((-0.935, 0.2 + k * 0.1, 0), (0.01, 0.05, 0.74), "rubber", skip=("back", "bottom", "right"))
+    # radiator core behind a fan guard (the fan itself is a moving part: gen_fan)
+    p.quad((-0.932, 0.86, -0.36), (-0.932, 0.86, 0.36), (-0.932, 0.18, 0.36), (-0.932, 0.18, -0.36), "rubber", (-1, 0, 0))
+    p.ring((-0.99, 0.52, 0), (-1, 0, 0), 0.3, 0.012, 14, "steel", spokes=4)
+    p.anchors["fan"] = (-0.96, 0.52, 0.0)
     p.tube((0.3, 0.48, 0), (0.88, 0.48, 0), 0.3, 10, "machine", caps=True)
     p.tube((0.22, 0.48, 0), (0.3, 0.48, 0), 0.36, 10, "steel", caps=True)
     for k in range(6):
         x = 0.38 + k * 0.08
         p.tube((x, 0.48, 0), (x + 0.02, 0.48, 0), 0.31, 10, "steel")
     p.box((0.55, 1.0, -0.2), (0.42, 0.34, 0.24), "machine", skip=("bottom",))
+    # day tank on the alternator, filler neck (the cap is a moving part: gen_cap)
+    p.box((0.55, 0.92, 0.17), (0.5, 0.22, 0.34), "red", skip=("bottom",))
+    for x in (0.38, 0.72):
+        p.box((x, 0.85, 0.17), (0.04, 0.16, 0.36), "steel", skip=("bottom",))
+    p.tube((0.7, 1.03, 0.24), (0.7, 1.075, 0.24), 0.032, 10, "steel", caps=True)
+    p.anchors["cap"] = (0.7, 1.075, 0.24)
+    # recoil starter on the engine's front, its cord coming out low (handle: gen_handle)
+    m = p.mark()
+    p.lathe([(0, 0), (0.13, 0), (0.14, 0.02), (0.14, 0.05), (0.12, 0.065), (0, 0.07)], 14, "machine")
+    p.xform_since(m, lambda q: (q[0] - 0.45, -q[2] + 0.5, q[1] + 0.35))
+    p.tube((-0.45, 0.4, 0.4), (-0.45, 0.4, 0.43), 0.016, 6, "steel", caps=True)
+    p.anchors["pull"] = (-0.45, 0.4, 0.43)
+    # stop switch on the control box's end, facing the door (lever: toggle_lever)
+    p.anchors["stop"] = (0.762, 0.98, -0.2)
     p.quad((0.4, 1.12, -0.079), (0.52, 1.12, -0.079), (0.52, 1.0, -0.079), (0.4, 1.0, -0.079), "decals:0", (0, 0, 1))
     p.quad((0.58, 1.12, -0.079), (0.7, 1.12, -0.079), (0.7, 1.0, -0.079), (0.58, 1.0, -0.079), "decals:0", (0, 0, 1))
     p.quad((-0.12, 0.72, 0.352), (0.12, 0.72, 0.352), (0.12, 0.48, 0.352), (-0.12, 0.48, 0.352), "decals:1", (0, 0, 1))
@@ -706,7 +743,7 @@ PIECES = [
     piece_blast_wheel, piece_stairs, piece_pillar, piece_pipe_run, piece_pipe_straight, piece_pipe_end_l,
     piece_pipe_end_r, piece_pipe_drop, piece_vent, piece_pool_wall, piece_pool_steps,
     piece_cable_tray, piece_lamp_ceiling, piece_lamp_wall, piece_switch_plate, piece_switch_lever,
-    piece_fuse_box, piece_shelf, piece_bunk, piece_locker, piece_crate,
+    piece_fuse_box, piece_shelf, piece_shelf_empty, piece_bunk, piece_locker, piece_crate,
     lambda: piece_crate("crate_small", 0.5), piece_drum, piece_generator, piece_workbench,
     piece_table, piece_chair, piece_water_tank, piece_air_filter,
     piece_wall_cracked, piece_ceiling_collapsed, piece_breaker_box, piece_breaker_lever,

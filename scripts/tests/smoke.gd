@@ -85,8 +85,15 @@ func _run() -> void:
 	# The derelict generator: many seeds, every one solvable and clean.
 	var gen_bad := 0
 	var t_gen := Time.get_ticks_msec()
+	var hz_kinds := {}
+	var foul := 0
 	for i in 25:
 		var g := DerelictGenerator.new().generate(500 + i * 7919)
+		for h: Dictionary in g.hazards:
+			hz_kinds[h.kind] = hz_kinds.get(h.kind, 0) + 1
+		for r: Dictionary in g.rooms:
+			if float(r.air) < 0.5:
+				foul += 1
 		if not g.problems.is_empty():
 			gen_bad += 1
 			print("      ", g.summary())
@@ -94,6 +101,8 @@ func _run() -> void:
 				print("        ", prob)
 	check(gen_bad == 0, "25 derelict seeds: solvable, walkable, nothing overlapping or blocking (%d bad, %d ms each)" % [
 		gen_bad, (Time.get_ticks_msec() - t_gen) / 25])
+	check(hz_kinds.get("rad", 0) >= 5 and hz_kinds.get("jagged", 0) >= 5 and foul >= 15,
+		"hazards across them: %d leaking drums, %d torn sheets, %d rooms with foul air" % [hz_kinds.get("rad", 0), hz_kinds.get("jagged", 0), foul])
 	var g1 := DerelictGenerator.new().generate(4242)
 	var g2 := DerelictGenerator.new().generate(4242)
 	check(g1.summary() == g2.summary() and g1.placements.size() == g2.placements.size() and g1.loot.size() == g2.loot.size(),
@@ -106,7 +115,7 @@ func _run() -> void:
 	check(main.world_vp.size.y == 448, "world renders 448 lines tall (%s)" % str(main.world_vp.size))
 	var home: HomeBunker = main.level
 	check(home.triangle_total > 5000 and home.triangle_total < 60000, "home bunker triangles: %d" % home.triangle_total)
-	check(home.draw_calls < 90, "home bunker draw calls: %d" % home.draw_calls)
+	check(home.draw_calls < 140, "home bunker draw calls: %d (all rooms; the culler draws a few)" % home.draw_calls)
 	check(home.switches.size() == 6, "a light switch in every room but the stairwell (%d)" % home.switches.size())
 	var problems := home.layout.validate()
 	for prob in problems:
@@ -235,6 +244,7 @@ func _run() -> void:
 	await _culling(main, "home bunker")
 	await _diegetic(main)
 	await _physics_items(main)
+	await _survival(main)
 	await _derelict(main)
 
 	main.menu.open()
@@ -305,11 +315,16 @@ func _diegetic(main: Node) -> void:
 		ok = ok and absf(home.gauges.needle_reading(k) - Systems.reading(Systems.NAMES[k])) < 0.04
 	check(ok, "the panel's needles read fuel %.2f, water %.2f, air %.2f, battery %.2f" % [
 		home.gauges.needle_reading(0), home.gauges.needle_reading(1), home.gauges.needle_reading(2), home.gauges.needle_reading(3)])
+	var kept := [Systems.battery_kwh, Systems.fuel_l, Systems.generator_running]
+	Systems.battery_kwh = Systems.BATTERY_KWH * 0.08
+	Systems.fuel_l = Systems.FUEL_CAP * 0.5
 	var blinked := false
 	for i in 40:
 		blinked = blinked or home.gauges._lens[3].material_override != null
 		await _frames(2)
-	check(blinked and home.gauges._lens[0].material_override == null, "the low battery's warning lamp blinks, the others stay dark")
+	check(blinked and home.gauges._lens[0].material_override == null, "a low battery's warning lamp blinks, the others stay dark")
+	Systems.battery_kwh = kept[0]
+	Systems.fuel_l = kept[1]
 	# A breaker lever and a container bolt, worked with a finger.
 	p.global_position = Vector3(6.5, 0.05, 5.3)
 	p.face(0.0, -0.25)
@@ -365,6 +380,343 @@ func _diegetic(main: Node) -> void:
 	Game.carried.erase("can_food")
 	holder.queue_free()
 	await _frames(2)
+
+
+## Stage 5: the bunker's machinery and your body, first as simulations, then worked by
+## hand through the game's own input (holds, flicks, drags, taps).
+func _survival(main: Node) -> void:
+	var home: HomeBunker = main.level
+	var p: Player = main.player
+	var sys_keys := ["fuel_l", "generator_running", "battery_kwh", "air", "water_l", "raw_l", "scrubber_on",
+		"scrubber_life", "purifier_on", "purifier_life"]
+	var vit_keys := ["hunger", "thirst", "energy", "health", "bleeding", "wounds", "bandage_h", "sprain", "dose",
+		"choke", "mask_on", "mask_filter", "mask_cracked", "painkiller_h", "iodine_h"]
+	var keep_s := {}
+	for k: String in sys_keys:
+		keep_s[k] = Systems.get(k)
+	var keep_v := {}
+	for k: String in vit_keys:
+		keep_v[k] = Vitals.get(k)
+	var keep_stash: Dictionary = Game.stash.duplicate()
+	var keep_clock := [Game.day, Game.minute_of_day]
+
+	# --- the machinery, simulated
+	Systems.set_generator(false)
+	Systems.battery_kwh = 6.0
+	Systems.scrubber_on = true
+	Systems.purifier_on = false
+	var b0 := Systems.battery_kwh
+	Systems.advance(60.0)
+	check(Systems.battery_kwh < b0 - 0.4, "generator off: lights and scrubber draw the battery down (%.2f kWh an hour)" % (b0 - Systems.battery_kwh))
+	Systems.fuel_l = 10.0
+	Systems.set_generator(true)
+	var f0 := Systems.fuel_l
+	b0 = Systems.battery_kwh
+	Systems.advance(60.0)
+	check(Systems.fuel_l < f0 - 0.4 and Systems.battery_kwh > b0 + 1.0,
+		"running, the generator burns %.2f L an hour and charges the battery" % (f0 - Systems.fuel_l))
+	Systems.fuel_l = 0.05
+	Systems.advance(30.0)
+	check(not Systems.generator_running, "it stops when the tank runs dry")
+	Systems.battery_kwh = 0.01
+	Systems.advance(10.0)
+	check(not Systems.powered, "flat battery and generator off: no power")
+	await _seconds(1.0)
+	check(home.lights.master < 0.05, "and every light goes out")
+	Systems.battery_kwh = Systems.BATTERY_KWH * 0.08
+	Systems.advance(1.0)
+	var dips := 0
+	for i in 40:
+		if home.lights.master < 0.75:
+			dips += 1
+		await _frames(2)
+	check(Systems.low_power() and dips > 0, "on a nearly flat battery the lights sag and stutter (%d dips)" % dips)
+	Systems.battery_kwh = 8.0
+	Systems.scrubber_on = false
+	Systems.air = 0.8
+	Systems.advance(120.0)
+	var stale := Systems.air
+	check(stale < 0.77, "scrubber off: the air goes stale (%.2f)" % stale)
+	Systems.scrubber_on = true
+	var life := Systems.scrubber_life
+	Systems.advance(120.0)
+	check(Systems.air > stale and Systems.scrubber_life < life, "the scrubber cleans it (%.2f) and wears its cartridge" % Systems.air)
+	Systems.purifier_on = true
+	Systems.water_l = 10.0
+	Systems.advance(60.0)
+	check(Systems.water_l > 11.5, "the purifier fills the clean tank from the cistern (%.1f L)" % Systems.water_l)
+
+	# --- your body, simulated
+	Vitals.hunger = 0.8
+	Vitals.thirst = 0.8
+	Vitals.energy = 0.8
+	Vitals.health = 1.0
+	Vitals.env_air = 1.0
+	Vitals.env_dose = 0.0
+	Vitals.advance(180.0)
+	check(Vitals.hunger < 0.8 and Vitals.thirst < 0.8 and Vitals.energy < 0.8,
+		"hunger, thirst and tiredness creep up (%.2f %.2f %.2f after 3 h)" % [Vitals.hunger, Vitals.thirst, Vitals.energy])
+	Vitals.thirst = 0.0
+	Vitals.advance(60.0)
+	check(Vitals.health < 1.0, "parched, you get worse (health %.2f)" % Vitals.health)
+	Vitals.thirst = 0.8
+	Vitals.health = 1.0
+	Vitals.cut(0.6)
+	check(Vitals.bleeding > 0.5 and Vitals.blood() > 0.3, "a deep cut bleeds, and there's blood on your arms")
+	var hp := Vitals.health
+	Vitals.advance(30.0)
+	check(Vitals.health < hp - 0.1, "bleeding drains you (%.2f in half an hour)" % (hp - Vitals.health))
+	check(Vitals.use("bandage") == "bandage", "a bandage goes on")
+	Vitals.advance(20.0)
+	check(Vitals.bleeding == 0.0 and Vitals.bandage_h > 0.0, "and stops the bleeding")
+	Vitals.health = 1.0
+	Vitals.env_air = 0.2
+	Vitals.advance(30.0)
+	check(Vitals.choke > 0.1 and Vitals.health < 1.0, "foul air chokes you (%.2f)" % Vitals.choke)
+	check(Vitals.use("gas_mask") == "mask", "the gas mask goes on")
+	Vitals.mask_filter = 1.0
+	Vitals.advance(30.0)
+	check(Vitals.breath > 0.9 and Vitals.mask_filter < 1.0, "through its filter you breathe easy (%.2f) while it wears (%.2f)" % [Vitals.breath, Vitals.mask_filter])
+	Vitals.mask_on = false
+	Vitals.env_air = 1.0
+	Vitals.choke = 0.0
+	Vitals.env_dose = 40.0
+	Vitals.dose = 0.0
+	Vitals.advance(60.0)
+	var d1 := Vitals.dose
+	Vitals.use("iodine_tablets")
+	Vitals.advance(60.0)
+	check(d1 > 35.0 and Vitals.dose - d1 < d1 * 0.6, "radiation adds up (%.0f rad), slower on iodine" % d1)
+	check(Vitals.badge() > 0.0, "and the badge's film darkens")
+	Vitals.env_dose = 0.0
+	Vitals.dose = 0.0
+	Vitals.energy = 0.02
+	check(Vitals.speed_factor() < 0.8 and Vitals.drowsy() > 0.9, "exhausted, you're slow and your eyes want to close")
+	Vitals.energy = 0.8
+	Vitals.sprain = 0.8
+	check(Vitals.speed_factor() < 0.8 and Vitals.limp() > 0.5, "a sprain makes you limp")
+	Vitals.sprain = 0.0
+	Vitals.health = 1.0
+	Vitals.bleeding = 0.0
+	Vitals.wounds = 0.0
+	Vitals.bandage_h = 0.0
+	var cues := []
+	var on_cue := func(k: String) -> void: cues.append(k)
+	Vitals.cue.connect(on_cue)
+	Vitals.hunger = 0.05
+	Vitals._cue_t["growl"] = 0.0
+	await _frames(3)
+	check(cues.has("growl"), "hungry, your stomach growls (hand to it, the view dips)")
+	Vitals.cue.disconnect(on_cue)
+	Vitals.hunger = 0.8
+
+	# --- by hand: the generator's pull-start
+	Systems.set_generator(false)
+	Systems.fuel_l = 8.0
+	var gen := home.generator
+	p.global_position = Vector3(-1.0, 0.05, 5.4)
+	p.face(0.12, -0.75)
+	await _frames(4)
+	var cs: Vector2 = main.controls.get_viewport().get_visible_rect().size
+	var to_canvas := func(vp: Vector2) -> Vector2: return vp / Vector2(main.world_vp.size) * cs
+	var grip: Vector2 = gen.hotspots[0].grip_point(p.camera)
+	check(main.pick(grip) == gen.hotspots[0] and grip.x > main.world_vp.size.x * 0.55, "the generator's pull-start is in reach (right half of the screen)")
+
+	var pulls := 0
+	while not Systems.generator_running and pulls < 12:
+		pulls += 1
+		var at: Vector2 = to_canvas.call(gen.hotspots[0].grip_point(p.camera))
+		_touch(6, at, true)
+		await _frames(2)
+		var a := gen.global_transform * (KitLibrary.anchor("generator", "pull"))
+		var b := gen.global_transform * (KitLibrary.anchor("generator", "pull") + Vector3(0, 0, 0.5))
+		var dir: Vector2 = (to_canvas.call(p.camera.unproject_position(b)) - to_canvas.call(p.camera.unproject_position(a)))
+		for k in 8:
+			_drag(6, at + dir * (k + 1) / 8.0 * 1.2, dir / 8.0 * 1.2)
+			await _frames(1)
+		_touch(6, at + dir * 1.2, false)
+		await _seconds(0.3)
+	check(gen.cranks >= 1, "dragging the grip out pulls the cord and turns the engine over (%d pulls)" % pulls)
+	check(Systems.generator_running, "and it starts after a few pulls")
+	await _seconds(0.5)
+	check(gen.body.position != Vector3.ZERO and gen.stop.on, "running: it shudders, and its stop switch is up")
+	p.global_position = Vector3(1.55, 0.05, 3.9)
+	var ds := gen.stop.global_position - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
+	p.face(atan2(-ds.x, -ds.z), atan2(ds.y, Vector2(ds.x, ds.z).length()))
+	await _frames(3)
+	main._pending_taps.append(p.camera.unproject_position(gen.stop.global_position))
+	await _frames(4)
+	check(not Systems.generator_running, "flipping the stop switch (on the end facing the door) shuts it down")
+
+	# --- using things: pick them up off the stash shelves and flick down
+	var find := func(id: String) -> Pickup:
+		for pk: Pickup in home.stash_items:
+			if is_instance_valid(pk) and pk.item_id == id and not pk.consuming:
+				return pk
+		return null
+	var grab := func(pk: Pickup) -> void:
+		p.global_position = pk.world_center() + Vector3(0, 0, 0) - pk.global_transform.basis.z * 0.0
+		var stand := pk.world_center() + Vector3(0, 0, 0)
+		var away := (Vector3(3.6, 0, 7.0) - Vector3(stand.x, 0, stand.z))
+		var spot := Vector3(stand.x, 0.05, stand.z) + away.normalized() * 1.0
+		p.global_position = spot
+		var dd := pk.world_center() - (spot + Vector3(0, Player.EYE_HEIGHT, 0))
+		p.face(atan2(-dd.x, -dd.z), atan2(dd.y, Vector2(dd.x, dd.z).length()))
+	# Walking off with something teleports you here, so put it straight in your hand.
+	var in_hand := func(pk: Pickup) -> void:
+		pk.global_position = p.camera.global_transform * main.HAND - (pk.world_center() - pk.global_position)
+		pk.grab()
+		main.held = pk
+	var food: Pickup = find.call("can_food")
+	check(food != null, "the stash is laid out on the workshop shelves (%d things)" % home.stash_items.size())
+	grab.call(food)
+	await _frames(3)
+	main._pending_holds.append(p.camera.unproject_position(food.world_center()))
+	await _frames(4)
+	check(main.held == food, "hold a finger on a tin of food to pick it up (%s)" % main.held)
+	var cans: int = Game.stash.get("can_food", 0)
+	Vitals.hunger = 0.3
+	main._on_hold_released(Vector2(40, 2400))
+	await _frames(3)
+	check(Vitals.hunger > 0.6 and main.held == null and food.consuming, "flick down: you eat it (hunger %.2f)" % Vitals.hunger)
+	check(Game.stash.get("can_food", 0) == cans - 1, "and it's gone from the stash")
+	await _seconds(0.8)
+	check(not is_instance_valid(food), "the tin's gone from the world too")
+
+	var fuel: Pickup = find.call("fuel_can")
+	grab.call(fuel)
+	await _frames(3)
+	main._pending_holds.append(p.camera.unproject_position(fuel.world_center()))
+	await _frames(4)
+	check(main.held == fuel, "pick up the fuel can")
+	Systems.fuel_l = 5.0
+	p.global_position = Vector3(1.35, 0.05, 4.6)
+	var tank := gen.global_transform * Vector3(0.55, 0.96, 0.17)
+	var dt := tank - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
+	p.face(atan2(-dt.x, -dt.z), atan2(dt.y, Vector2(dt.x, dt.z).length()))
+	await _frames(2)
+	in_hand.call(fuel)
+	await _seconds(0.5)
+	main._on_hold_released(Vector2(0, 2400))
+	await _seconds(1.8)
+	check(absf(Systems.fuel_l - 15.0) < 0.3, "look at the generator and flick it down: it's poured in (%.1f L)" % Systems.fuel_l)
+
+	var cart: Pickup = find.call("scrubber_cartridge")
+	grab.call(cart)
+	await _frames(3)
+	main._pending_holds.append(p.camera.unproject_position(cart.world_center()))
+	await _frames(4)
+	Systems.scrubber_life = 1.0
+	var scr := home.scrubber
+	p.global_position = Vector3(7.0, 0.05, 6.8)
+	var hz := scr.hatch.global_position + scr.global_transform.basis.x * 0.15
+	var dh := hz - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
+	p.face(atan2(-dh.x, -dh.z), atan2(dh.y, Vector2(dh.x, dh.z).length()))
+	await _frames(2)
+	in_hand.call(cart)
+	await _seconds(0.5)
+	main._on_hold_released(Vector2(0, 2400))
+	await _seconds(1.8)
+	check(Systems.scrubber_life > Systems.SCRUBBER_LIFE - 0.1, "flick a cartridge down at the scrubber's hatch: it's swapped in")
+
+	var pur := home.purifier
+	p.global_position = Vector3(8.6, 0.05, 6.6)
+	var tp := pur.tap.global_position
+	var dp := tp - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
+	p.face(atan2(-dp.x, -dp.z), atan2(dp.y, Vector2(dp.x, dp.z).length()))
+	await _frames(3)
+	Vitals.thirst = 0.3
+	Systems.water_l = 10.0
+	main._pending_taps.append(p.camera.unproject_position(tp + Vector3(0, -0.05, 0)))
+	await _seconds(1.6)
+	check(Vitals.thirst > 0.6 and Systems.water_l < 10.0, "tap the purifier's tap: you drink (thirst %.2f)" % Vitals.thirst)
+
+	var mask: Pickup = find.call("gas_mask")
+	grab.call(mask)
+	p.face(p.yaw, 0.6)
+	await _frames(2)
+	in_hand.call(mask)
+	await _frames(4)
+	main._on_hold_released(Vector2(0, 2400))
+	await _seconds(0.8)
+	check(Vitals.mask_on and float(main.post.get_shader_parameter("mask")) > 0.9, "flick the gas mask down: you're looking out through its lenses")
+	_touch(7, Vector2(cs.x * 0.7, 20), true)
+	for k in 6:
+		_drag(7, Vector2(cs.x * 0.7, 20 + 40 * (k + 1)), Vector2(0, 40))
+		await _frames(1)
+	_touch(7, Vector2(cs.x * 0.7, 260), false)
+	await _frames(3)
+	check(not Vitals.mask_on and Game.stash.get("gas_mask", 0) >= 1, "a swipe down from the top edge pulls it off (it drops in front of you)")
+
+	# --- sleep, and blacking out
+	Vitals.energy = 0.2
+	var m0 := Game.day * 1440.0 + Game.minute_of_day
+	p.global_position = Vector3(10.4, 0.05, 2.6)
+	var bed: Hotspot = home.bunks[0]
+	var db := bed.global_position - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
+	p.face(atan2(-db.x, -db.z), atan2(db.y, Vector2(db.x, db.z).length()))
+	await _frames(3)
+	main._pending_taps.append(p.camera.unproject_position(bed.global_position))
+	await _seconds(3.0)
+	var slept := Game.day * 1440.0 + Game.minute_of_day - m0
+	check(Vitals.energy > 0.9 and slept > 240.0 and not main._out, "tap your bunk: you sleep %.1f hours and wake rested" % (slept / 60.0))
+	Vitals.health = 0.004
+	Vitals.bleeding = 1.0
+	await _seconds(6.0)
+	check(main.level is HomeBunker and Vitals.health >= 0.2 and not main._out, "bled out: you black out and come to at home")
+	check(p.global_position.distance_to(main.level.bed_position()) < 0.6, "beside your bunk")
+
+	for k: String in keep_s:
+		Systems.set(k, keep_s[k])
+	for k: String in keep_v:
+		Vitals.set(k, keep_v[k])
+	Game.stash = keep_stash
+	Game.day = keep_clock[0]
+	Game.minute_of_day = keep_clock[1]
+	main._load_level("home")
+	await _frames(4)
+
+
+## A derelict's hazards as you meet them: foul air, radiation near a leaking drum (and the
+## Geiger rattling), torn metal that cuts you. Uses whichever of these seed 4242 has, and
+## puts you back on the landing afterwards.
+func _hazards(main: Node, d: DerelictBunker) -> void:
+	var p: Player = main.player
+	var keep := [p.global_position, p.yaw, p.pitch]
+	var keep_v := [Vitals.health, Vitals.bleeding, Vitals.wounds, Vitals.dose, Vitals.choke]
+	for r: Dictionary in d.plan.rooms:
+		if float(r.air) < 0.5:
+			var c: Vector2i = r.cells[0]
+			check(d.air_at(Vector3(c.x * 2 + 1, 1.0, c.y * 2 + 1)) < 0.5, "the %s's air is foul (%.2f)" % [r.name.to_lower(), float(r.air)])
+			break
+	check(d.air_at(d.spawn_position) > 0.99, "the entrance's air is fine")
+	for h: Dictionary in d.plan.hazards:
+		var xf: Transform3D = h.xf
+		if h.kind == "rad":
+			var near := d.dose_rate_at(xf * Vector3(0, 1.0, 0.9))
+			check(near > 5.0 and d.dose_rate_at(d.spawn_position) < near * 0.1, "a leaking drum: %.0f rad an hour a metre off" % near)
+			p.global_position = xf * Vector3(0, 0.05, 0.9)
+			var c0: int = main.clicks
+			await _seconds(1.5)
+			check(main.clicks - c0 >= 3, "the Geiger counter rattles beside it (%d clicks)" % (main.clicks - c0))
+		elif h.kind == "jagged":
+			Vitals.bleeding = 0.0
+			p.global_position = xf * Vector3(0, 0.05, 1.4)
+			var dd := xf.origin - p.global_position
+			p.face(atan2(-dd.x, -dd.z), 0.0)
+			await _frames(3)
+			main.controls.move_vector = Vector2(0, 1)
+			await _seconds(0.9)
+			main.controls.move_vector = Vector2.ZERO
+			check(Vitals.bleeding > 0.1, "walking into torn metal cuts you (bleeding %.2f)" % Vitals.bleeding)
+	Vitals.health = keep_v[0]
+	Vitals.bleeding = keep_v[1]
+	Vitals.wounds = keep_v[2]
+	Vitals.dose = keep_v[3]
+	Vitals.choke = keep_v[4]
+	p.global_position = keep[0]
+	p.face(keep[1], keep[2])
+	await _frames(4)
 
 
 ## Rooms out of sight aren't drawn, and nothing you could see is ever left out: from 60
@@ -548,6 +900,7 @@ func _derelict(main: Node) -> void:
 	check(asleep >= d.pickups.size() * 0.9, "and go to sleep (%d of %d)" % [asleep, d.pickups.size()])
 	check(d.triangle_total < 90000, "derelict triangles: %d, draw calls: %d, built in %d ms" % [d.triangle_total, d.draw_calls, d.build_msec])
 	await _culling(main, "derelict")
+	await _hazards(main, d)
 	# Down the stairs.
 	main.controls.move_vector = Vector2(0, 1)
 	await _seconds(2.4)

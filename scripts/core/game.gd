@@ -12,7 +12,10 @@ var location := "home"          # "home" or "derelict"
 var runs := 0
 var current_seed := 0           # the derelict you're in (or were last in)
 var next_seed := -1             # -1: derive from the world seed and the run count
-var stash := {}                 # item id -> count, kept at home
+## Kept at home (item id -> count), laid out on the workshop shelves. You start with a
+## few days' basics and a gas mask.
+var stash := {"can_food": 2, "ration_bar": 1, "water_bottle": 1, "fuel_can": 1, "bandage": 1,
+	"pills": 1, "scrubber_cartridge": 1, "gas_mask": 1}
 var carried := {}               # picked up on this run
 var keys := {}                  # keycard colour -> true, this run only
 var objective_done := false
@@ -61,6 +64,16 @@ func end_run() -> Dictionary:
 	return brought
 
 
+## Blacked out on a run: whatever you'd picked up is gone, and you're home.
+func lose_run() -> Dictionary:
+	var lost := carried.duplicate()
+	carried.clear()
+	keys.clear()
+	location = "home"
+	inventory_changed.emit()
+	return lost
+
+
 func add_item(id: String, count := 1) -> void:
 	carried[id] = carried.get(id, 0) + count
 	var info: Dictionary = Items.DB.get(id, {})
@@ -81,6 +94,29 @@ func _process(delta: float) -> void:
 	while minute_of_day >= 1440.0:
 		minute_of_day -= 1440.0
 		day += 1
+
+
+## Let time go by at once (sleeping, out cold): the clock, the bunker and your body.
+func pass_time(minutes: float) -> void:
+	var left := minutes
+	while left > 0.0:
+		var m := minf(left, 1.0)
+		minute_of_day += m
+		while minute_of_day >= 1440.0:
+			minute_of_day -= 1440.0
+			day += 1
+		Systems.advance(m)
+		Vitals.advance(m)
+		left -= m
+
+
+## Use up one of something kept at home.
+func take_from_stash(id: String) -> void:
+	if stash.get(id, 0) > 1:
+		stash[id] -= 1
+	else:
+		stash.erase(id)
+	inventory_changed.emit()
 
 
 ## Minutes since midnight (for the watch hands).

@@ -28,6 +28,11 @@ var exit_door: BlastDoor
 
 var _asm: KitAssembler
 var _lamps: Array = []
+var _rads: Array = []        # [{pos, room, strength}]
+var _fog_air := 1.0          # the air the fog shows (eases towards where you are)
+var _cut_cool := 0.0
+var _cam: Camera3D
+var _env: Environment
 var _pending_water: Array = []
 var _exit_armed := false
 
@@ -66,6 +71,7 @@ func _ready() -> void:
 	_breakers()
 	_containers()
 	_loot()
+	_hazards()
 	_asm.build(self, _lamps, layout.ao, layout.sees)
 	_bake_water()
 	triangle_total += _asm.triangles
@@ -238,12 +244,102 @@ func _loot() -> void:
 		pickups.append(p)
 
 
+# --------------------------------------------------------------------------- hazards
+
+## Leaking drums give off radiation (falling off with distance, walls cutting most of it)
+## and sit in a faintly glowing slick; torn sheet metal cuts you if you walk into it.
+func _hazards() -> void:
+	for h: Dictionary in plan.hazards:
+		var xf: Transform3D = h.xf
+		if h.kind == "rad":
+			_rads.append({"pos": xf.origin + Vector3(0, 0.45, 0), "room": h.room, "strength": h.strength})
+			var slick := _asm.add_dynamic("rad_slick", xf, h.room, layout.variant_of(h.room))
+			slick.transform = xf
+			slick.material_override = MaterialLib.emissive(Color(0.36, 0.58, 0.16), 0.22)
+			add_child(slick)
+			var glow := MeshInstance3D.new()
+			glow.mesh = QuadMesh.new()
+			var hm := MaterialLib.halo(Color(0.5, 0.9, 0.3), 0.35)
+			hm.set_shader_parameter(&"pull", 0.1)
+			glow.material_override = hm
+			glow.position = xf * Vector3(0.25, 0.15, 0.15)
+			glow.scale = Vector3.ONE * 1.4
+			add_child(glow)
+		elif h.kind == "jagged":
+			var area := Area3D.new()
+			area.collision_layer = 0
+			area.collision_mask = 4   # you
+			var shape := CollisionShape3D.new()
+			var b := BoxShape3D.new()
+			b.size = Vector3(1.05, 1.0, 0.85)
+			shape.shape = b
+			shape.position = Vector3(0, 0.5, 0.3)
+			area.add_child(shape)
+			area.transform = xf
+			add_child(area)
+			var depth: float = h.strength
+			area.body_entered.connect(func(body: Node3D) -> void:
+				if body is Player and _cut_cool <= 0.0 and Vector2(body.velocity.x, body.velocity.z).length() > 0.4:
+					_cut_cool = 2.5
+					Vitals.cut(depth)
+					Hints.say("You catch your arm on the torn metal. It's bleeding."))
+
+
+## The air where you stand: the room's.
+func air_at(p: Vector3) -> float:
+	var r := layout.room_of(Vector2i(floori(p.x / GridLayout.CELL), floori(p.z / GridLayout.CELL)))
+	return float(plan.rooms[r].air) if r >= 0 else 1.0
+
+
+## Radiation (rad an hour) where you stand.
+func dose_rate_at(p: Vector3) -> float:
+	if _rads.is_empty():
+		return 0.0
+	var r := layout.room_of(Vector2i(floori(p.x / GridLayout.CELL), floori(p.z / GridLayout.CELL)))
+	var total := 0.0
+	for s: Dictionary in _rads:
+		var d2 := maxf(p.distance_squared_to(s.pos), 0.35)
+		total += float(s.strength) / d2 * (1.0 if s.room == r else 0.12)
+	return total
+
+
+## An item made now (taking off the gas mask), lit like the rest.
+func spawn_item(id: String, xf: Transform3D) -> Pickup:
+	var asm := KitAssembler.new()
+	var pk := Pickup.new()
+	var r := layout.room_of(Vector2i(floori(xf.origin.x / GridLayout.CELL), floori(xf.origin.z / GridLayout.CELL)))
+	pk.setup(asm, xf, maxi(r, 0), "clean", id)
+	add_child(pk)
+	asm.build_loose(_lamps, layout.ao, layout.sees)
+	pickups.append(pk)
+	return pk
+
+
+## Foul air shows: the fog thickens and turns a sickly green-brown as you walk in.
+func _process(delta: float) -> void:
+	_cut_cool = maxf(_cut_cool - delta, 0.0)
+	if _cam == null:
+		_cam = get_viewport().get_camera_3d()
+		if _cam == null:
+			return
+	var want := air_at(_cam.global_position)
+	if absf(want - _fog_air) < 0.002:
+		return
+	_fog_air = move_toward(_fog_air, want, delta * 0.6)
+	var foul := clampf((1.0 - _fog_air) / 0.75, 0.0, 1.0)
+	var fc := FOG_COLOR.lerp(Color(0.085, 0.095, 0.05), foul)
+	PS2.set_fog(fc, lerpf(4.0, 0.6, foul), lerpf(19.0, 9.0, foul))
+	if _env:
+		_env.background_color = fc
+
+
 func _environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = FOG_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	_env = env
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

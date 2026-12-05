@@ -35,7 +35,7 @@ _TILES = [
 ]
 _DRAWN = ["lbl_medcross", "lbl_can", "lbl_battery", "lbl_filter", "card_red", "card_blue", "card_green",
           "logbook", "lbl_water", "lbl_ration", "lbl_matches", "lbl_iodine", "lbl_tablets", "lbl_antiseptic",
-          "lbl_preserves", "lbl_ammo", "valve_glass"]
+          "lbl_preserves", "lbl_ammo", "valve_glass", "lbl_scrubber", "lbl_purifier"]
 CELLS = {}
 for _i, (_n, _metal, _fn) in enumerate(_TILES):
     CELLS[_n] = (_i % 8, _i // 8, (0.3, 0.3) if _n != "wood" else (0.5, 0.5), "tile", _metal, _fn)
@@ -174,6 +174,25 @@ def _gas_mask(p):
     p.tube(vadd(base, vmul(n, 0.06)), vadd(base, vmul(n, 0.064)), 0.03, 10, "matte_rubber", caps=True)
     p.pipe([(-0.06, 0.012, -0.01), (-0.085, 0.006, -0.07), (0, 0.006, -0.125), (0.085, 0.006, -0.07),
             (0.06, 0.012, -0.01)], 0.006, 4, "matte_rubber", caps=(True, True), bend=0.03)
+
+
+def _scrubber_cartridge(p):
+    """CO2 scrubber cartridge for the home air scrubber: a ribbed olive canister with a
+    banded label and a wire carry handle."""
+    p.lathe([(0, 0), (0.07, 0), (0.075, 0.008), (0.075, 0.03), (0.078, 0.036), (0.075, 0.042),
+             (0.075, 0.2), (0.078, 0.206), (0.075, 0.212), (0.075, 0.232), (0.06, 0.24), (0.02, 0.24),
+             (0.02, 0.248), (0, 0.248)], 12,
+            ["olive_drab", "olive_drab", "olive_drab", "olive_drab", "olive_drab", "lbl_scrubber", "olive_drab",
+             "olive_drab", "olive_drab", "olive_drab", "steel", "steel", "steel"])
+    p.pipe([(-0.05, 0.236, 0), (-0.05, 0.29, 0), (0.05, 0.29, 0), (0.05, 0.236, 0)], 0.004, 4, "steel", bend=0.02)
+
+
+def _purifier_filter(p):
+    """Ceramic filter candle for the purifier: white body, label band, brass nozzle."""
+    p.lathe([(0, 0), (0.03, 0), (0.034, 0.008), (0.034, 0.05), (0.034, 0.12), (0.034, 0.17), (0.03, 0.178),
+             (0.016, 0.18), (0.016, 0.2), (0.012, 0.21), (0, 0.21)], 10,
+            ["ceramic", "ceramic", "lbl_purifier", "ceramic", "ceramic", "ceramic", "brass", "brass", "brass", "brass"])
+    p.tube((0, 0.18, 0), (0, 0.186, 0), 0.026, 10, "matte_rubber", caps=True)
 
 
 # =========================================================================== power & light
@@ -346,7 +365,7 @@ ITEMS = [
     ("bandage", _bandage), ("pills", _pills), ("medkit", _medkit), ("antiseptic", _antiseptic),
     ("iodine_tablets", _iodine), ("filter_cartridge", _filter), ("gas_mask", _gas_mask),
     ("battery", _battery), ("light_bulb", _bulb), ("fuse", _fuse), ("candle", _candle), ("matches", _matches),
-    ("radio_valve", _radio_valve),
+    ("radio_valve", _radio_valve), ("scrubber_cartridge", _scrubber_cartridge), ("purifier_filter", _purifier_filter),
     ("scrap", _scrap), ("parts", _parts), ("ammo_box", _ammo), ("fuel_can", _fuel), ("duct_tape", _duct_tape),
     ("wire_spool", _wire_spool), ("wrench", _wrench), ("screwdriver", _screwdriver), ("rope", _rope),
     ("rags", _rags),

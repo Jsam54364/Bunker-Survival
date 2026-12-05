@@ -14,8 +14,14 @@ const CARRY_GAIN := 18.0  # how hard a held item is pulled to the hand point (1/
 const CARRY_MAX_SPEED := 7.0
 const CARRY_SNAP := 1.1   # once in hand, an item dragged further than this away is dropped
 
+signal consumed
+
 var item_id := ""
 var held := false
+## One of the things kept at home (Game.stash), laid out on the workshop shelves: a tap
+## only names it (you pick it up to use it), and using it up takes it off the stash.
+var stash := false
+var consuming := false
 var center_local := Vector3.ZERO   # middle of the item's box in its own space
 
 var home_xf := Transform3D()     # where it was placed; it goes back here if it falls out of the world
@@ -149,6 +155,12 @@ func hand_pose() -> String:
 
 
 func interact(_by: Node) -> void:
+	if consuming:
+		return
+	if stash:
+		var how := "flick down to use it" if not Items.use_of(item_id).is_empty() or Items.machine_of(item_id) != "" else "it's for later"
+		Hints.say("%s. Hold a finger on it to pick it up; %s." % [Items.display_name(item_id), how])
+		return
 	Game.add_item(item_id)
 	var info: Dictionary = Items.DB.get(item_id, {})
 	if info.get("objective", false):
@@ -166,3 +178,24 @@ func interact(_by: Node) -> void:
 		elif c is MeshInstance3D:   # (a rigid body's own scale is owned by the physics)
 			tw.tween_property(c, "scale", Vector3.ONE * 0.01, 0.15)
 	tw.chain().tween_callback(queue_free)
+
+
+## Used up: it stops being a physics object, glides to `to` (a world transform) over
+## `seconds` (to your mouth, into a machine) and is gone. Kept-at-home items come off the
+## stash.
+func consume(to: Transform3D, seconds := 0.6) -> void:
+	if consuming:
+		return
+	consuming = true
+	held = false
+	freeze = true
+	collision_layer = 0
+	collision_mask = 0
+	if stash:
+		Game.take_from_stash(item_id)
+	var tw := create_tween()
+	tw.tween_property(self, "global_transform", to, seconds).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_interval(0.15)
+	tw.tween_callback(func() -> void:
+		consumed.emit()
+		queue_free())

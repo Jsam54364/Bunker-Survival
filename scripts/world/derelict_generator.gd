@@ -30,12 +30,14 @@ const LOOT := {
 	"dormitory": {"items": {"can_food": 3, "water_bottle": 3, "ration_bar": 2, "bandage": 2, "pills": 1, "battery": 1,
 		"candle": 2, "matches": 2, "rags": 2, "canteen": 1, "light_bulb": 1}, "count": [1, 3], "container": "footlocker"},
 	"storage": {"items": {"can_food": 4, "water_bottle": 3, "preserves_jar": 2, "ration_bar": 2, "parts": 2, "scrap": 2,
-		"battery": 2, "fuel_can": 1, "duct_tape": 2, "rope": 2, "wire_spool": 1, "light_bulb": 2, "fuse": 1, "candle": 1},
+		"battery": 2, "fuel_can": 2, "duct_tape": 2, "rope": 2, "wire_spool": 1, "light_bulb": 2, "fuse": 1, "candle": 1,
+		"scrubber_cartridge": 1, "purifier_filter": 1, "purification_tabs": 1},
 		"count": [2, 4], "container": "cache_crate"},
 	"med_bay": {"items": {"bandage": 4, "pills": 3, "antiseptic": 2, "iodine_tablets": 2, "medkit": 2,
-		"purification_tabs": 1, "filter_cartridge": 1, "rags": 1}, "count": [2, 3], "container": "medbox"},
-	"generator": {"items": {"fuel_can": 3, "battery": 3, "parts": 3, "fuse": 3, "light_bulb": 2, "wire_spool": 2,
-		"wrench": 2, "screwdriver": 2, "duct_tape": 1, "radio_valve": 1, "scrap": 2}, "count": [1, 3], "container": ""},
+		"purification_tabs": 2, "filter_cartridge": 1, "rags": 1, "purifier_filter": 1}, "count": [2, 3], "container": "medbox"},
+	"generator": {"items": {"fuel_can": 4, "battery": 3, "parts": 3, "fuse": 3, "light_bulb": 2, "wire_spool": 2,
+		"wrench": 2, "screwdriver": 2, "duct_tape": 1, "radio_valve": 1, "scrap": 2, "scrubber_cartridge": 2,
+		"purifier_filter": 1}, "count": [1, 3], "container": ""},
 	"armory": {"items": {"ammo_box": 4, "filter_cartridge": 2, "gas_mask": 1, "canteen": 2, "ration_bar": 2,
 		"battery": 1, "duct_tape": 1, "rope": 1, "scrap": 1}, "count": [1, 3], "container": "cache_crate"},
 	"flooded_wing": {"items": {"scrap": 3, "can_food": 1, "parts": 1, "filter_cartridge": 1, "rope": 1, "wrench": 1,
@@ -52,7 +54,7 @@ const DIRS: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), 
 
 var seed := 0
 var layout: GridLayout
-var rooms: Array = []        # [{id, type, name, cells, depth, section, variant, decay, parent}]
+var rooms: Array = []        # [{id, type, name, cells, depth, section, variant, decay, parent, air}]
 var links: Array = []        # [{a, b, ca, cb, kind, data}]
 var entrance := 0
 var objective := -1
@@ -65,6 +67,7 @@ var breakers: Array = []     # [{xf, room, section}]
 var containers: Array = []   # [{piece, xf, room, contents}]
 var loot: Array = []         # [{item, xf, room, glint}]
 var lamps: Array = []        # [{room, pos, broken}]
+var hazards: Array = []      # [{kind: "rad" | "jagged", xf, room, strength}]
 var water_rooms: Array = []  # room ids
 var overrides := {}          # GridLayout wall/ceiling piece swaps
 var spots := {}              # room -> [Vector2] places the player must be able to reach
@@ -354,6 +357,15 @@ func _decay_pass() -> void:
 	for r: Dictionary in rooms:
 		var d := clampf(0.2 + 0.6 * float(r.depth) / max_depth + rng.randf_range(-0.15, 0.15), 0.0, 1.0)
 		r.decay = d
+		# Foul air: the flooded wing's standing water and the collapsed tunnel's dust always;
+		# now and then a deep room that's been sealed too long.
+		r.air = 1.0
+		if r.type == "flooded_wing":
+			r.air = rng.randf_range(0.22, 0.34)
+		elif r.type == "collapsed_tunnel" and rng.randf() < 0.7:
+			r.air = rng.randf_range(0.32, 0.45)
+		elif r.id != entrance and r.depth >= max_depth - 1 and rng.randf() < 0.3:
+			r.air = rng.randf_range(0.3, 0.42)
 		match r.type:
 			"flooded_wing":
 				r.variant = "water"
@@ -532,6 +544,8 @@ func _dressing_pass() -> void:
 				break
 		if not done:
 			problems.append("nowhere to put the breaker for section %d" % o.section)
+	var hz := _rng("hazards")
+	var drums := 0
 	for r: Dictionary in rooms:
 		_dress_structure(rng, r)
 		match r.type:
@@ -552,8 +566,45 @@ func _dressing_pass() -> void:
 			"corridor":
 				_dress_corridor(rng, r)
 		_dress_debris(rng, r)
+		drums += _dress_hazards(hz, r, drums)
 		_keep_walkable(r.id)
 		_place_lamps(rng, r)
+
+
+## Hazards: leaking waste drums (radiation) in machinery and storage rooms, more likely
+## the more decayed, two at most; torn sheet metal you can cut yourself on in collapsed
+## tunnels and badly decayed rooms. Returns drums placed.
+func _dress_hazards(rng: RandomNumberGenerator, r: Dictionary, drums: int) -> int:
+	if r.id == entrance:
+		return 0
+	var placed := 0
+	var d: float = r.decay
+	if r.type in ["generator", "storage", "armory", "flooded_wing", "dormitory"] and drums < 2 and rng.randf() < 0.2 + 0.5 * d:
+		var xf: Variant = _against(rng, r.id, "rad_drum", 0.6, rng.randf_range(-0.6, 0.6), 10, false)
+		if xf == null:   # no wall free: anywhere on the floor
+			var b := KitLibrary.bounds("rad_drum")
+			for i in 12:
+				var c: Vector2i = r.cells[rng.randi_range(0, r.cells.size() - 1)]
+				var t := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)),
+					Vector3(c.x * CELL + rng.randf_range(0.5, 1.5), _ground(r.id), c.y * CELL + rng.randf_range(0.5, 1.5)))
+				if not layout.cells[c].stairs and layout.can_place("rad_drum", t * b, r.id, "floor"):
+					xf = t
+					break
+		if xf != null:
+			_register("rad_drum", xf, r.id, "floor")
+			hazards.append({"kind": "rad", "xf": xf, "room": r.id, "strength": rng.randf_range(25.0, 55.0)})
+			placed += 1
+	var sheets := 0
+	if r.type == "collapsed_tunnel":
+		sheets = rng.randi_range(1, 2)
+	elif d > 0.65 and r.type != "corridor" and rng.randf() < 0.35:
+		sheets = 1
+	for i in sheets:
+		var xf: Variant = _against(rng, r.id, "jagged_metal", 0.5, 0.0, 8, false)
+		if xf != null:
+			_register("jagged_metal", xf, r.id, "floor")
+			hazards.append({"kind": "jagged", "xf": xf, "room": r.id, "strength": rng.randf_range(0.25, 0.45)})
+	return placed
 
 
 func _place_container_for_objective(rng: RandomNumberGenerator) -> void:

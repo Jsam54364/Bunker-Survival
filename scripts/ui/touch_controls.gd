@@ -7,7 +7,9 @@ extends Control
 ## with the finger's speed at that moment (a flick throws).
 ## A right-half touch that starts on something worked by hand (a lever, valve wheel or bolt;
 ## `claim` decides) becomes a gesture instead: its drags move that thing, not your view.
-## A quick tap on the left half (no drag) is a left_tap (the watch).
+## A quick tap on the left half (no drag) is a left_tap (the watch). A right-half swipe
+## that starts at the very top of the screen and runs down is an edge_swipe (pulling the
+## gas mask off your face).
 
 signal look(delta: Vector2)
 signal tap(pos: Vector2)
@@ -16,6 +18,7 @@ signal hold_released(flick: Vector2)   # finger velocity at release, canvas unit
 signal left_tap(pos: Vector2)
 signal gesture_move(pos: Vector2)
 signal gesture_end(pos: Vector2, moved: bool)
+signal edge_swipe
 
 const STICK_RADIUS := 86.0     # screen units (1280x720 canvas)
 const DEAD_ZONE := 0.12
@@ -23,6 +26,8 @@ const TAP_MAX_MOVE := 16.0
 const TAP_MAX_TIME := 0.3
 const HOLD_TIME := 0.33
 const FLICK_WINDOW_MSEC := 90      # a finger that stopped this long before lifting didn't flick
+const EDGE_TOP := 70.0             # a swipe starting this close to the top edge...
+const EDGE_RUN := 150.0            # ...and running down this far is an edge_swipe
 
 var move_vector := Vector2.ZERO   # x right, y forward, length <= 1
 var blockers: Array[Control] = [] # touches that start on these are ignored (e.g. pause button)
@@ -70,7 +75,8 @@ func _touch(e: InputEventScreenTouch) -> void:
 			var now := _ms()
 			var gesture := claim.is_valid() and bool(claim.call(e.position))
 			_looks[e.index] = {"start": e.position, "pos": e.position, "msec": now, "travel": 0.0,
-				"held": false, "vel": Vector2.ZERO, "last": now, "gesture": gesture}
+				"held": false, "vel": Vector2.ZERO, "last": now, "gesture": gesture,
+				"edge": not gesture and e.position.y < EDGE_TOP}
 	else:
 		if e.index == _move_index:
 			_move_index = -1
@@ -112,6 +118,11 @@ func _drag(e: InputEventScreenDrag) -> void:
 		if t.gesture:
 			gesture_move.emit(e.position)
 		else:
+			if t.edge and not t.held:
+				var run: Vector2 = e.position - t.start
+				if run.y > EDGE_RUN and absf(run.x) < run.y * 0.6:
+					t.edge = false
+					edge_swipe.emit()
 			look.emit(e.relative)
 
 

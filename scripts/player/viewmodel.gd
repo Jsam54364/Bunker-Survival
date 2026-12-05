@@ -71,6 +71,23 @@ var _day: ShaderMaterial
 var _film: ShaderMaterial
 var _lume: ShaderMaterial
 var _watch_c := Vector3.ZERO   # watch face centre, left arm space
+var _act := ""                 # a little action of the body (cue()), and how far into it
+var _act_t := 0.0
+var _bandages: Array[MeshInstance3D] = []
+
+## The body's own movements (cue()): the right palm goes to `at` (camera space), rolled
+## `roll` degrees, in `pose`, for `time` seconds; `move` adds motion while it's there.
+const ACTIONS := {
+	"cough": {"at": Vector3(0.0, -0.13, -0.2), "roll": 75.0, "pose": "fist", "time": 1.4, "move": "jerk"},
+	"growl": {"at": Vector3(0.06, -0.4, -0.26), "roll": 60.0, "pose": "open", "time": 1.7, "move": ""},
+	"eat": {"at": Vector3(0.01, -0.13, -0.19), "roll": 55.0, "pose": "pinch", "time": 1.0, "move": "chew"},
+	"drink": {"at": Vector3(0.01, -0.12, -0.19), "roll": 40.0, "pose": "carry", "time": 1.2, "move": "tip"},
+	"pills": {"at": Vector3(0.01, -0.13, -0.19), "roll": 55.0, "pose": "pinch", "time": 0.8, "move": ""},
+	"bandage": {"at": Vector3(0.02, -0.22, -0.3), "roll": 140.0, "pose": "open", "time": 1.8, "move": "wrap"},
+	"treat": {"at": Vector3(0.02, -0.22, -0.3), "roll": 140.0, "pose": "open", "time": 1.4, "move": "wrap"},
+	"mask": {"at": Vector3(0.0, 0.06, -0.14), "roll": 80.0, "pose": "grip", "time": 0.9, "move": ""},
+	"filter": {"at": Vector3(0.03, -0.17, -0.17), "roll": 70.0, "pose": "grip", "time": 1.2, "move": "twist"},
+}
 
 
 class Arm:
@@ -126,6 +143,10 @@ func _make_arm(scene: Node, side: String, meta: Dictionary) -> Arm:
 		mi.mesh = _with_density(mi.mesh as ArrayMesh, meta)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 0.5
+		if mi.name.begins_with("bandage"):
+			mi.visible = false
+			if side == "r":   # the right forearm, where you can see it
+				_bandages.append(mi)
 	add_child(a.root)
 	a.skel = rig.get_node("Skeleton3D")
 	for i in a.skel.get_bone_count():
@@ -250,6 +271,16 @@ func aim(pose: String) -> void:
 	_aim = pose
 
 
+## Your body doing something by itself or with what you're using: a cough into your fist,
+## a hand to your growling stomach, food or a bottle to your mouth, binding a cut on your
+## forearm, the gas mask going on, a filter screwed in. See ACTIONS.
+func cue(kind: String) -> void:
+	if not ACTIONS.has(kind):
+		return
+	_act = kind
+	_act_t = 0.0
+
+
 ## A quick reach towards a viewport pixel (a tap) with the given pose.
 func reach(vp: Vector2, pose: String) -> void:
 	_reach_vp = vp
@@ -318,7 +349,37 @@ func _process(delta: float) -> void:
 		k = 22.0
 		if _reach_t >= 1.0:
 			_reach_t = -1.0
+	elif _act != "":
+		var a: Dictionary = ACTIONS[_act]
+		_act_t += delta
+		var dur: float = a.time
+		var w := clampf(_act_t / 0.25, 0.0, 1.0) * clampf((dur - _act_t) / 0.3, 0.0, 1.0)
+		w = w * w * (3.0 - 2.0 * w)
+		var at: Vector3 = a.at
+		var roll: float = a.roll
+		match a.move:
+			"jerk":
+				at += Vector3(0, absf(sin(_act_t * 22.0)) * 0.012, 0)
+			"chew":
+				at += Vector3(0, sin(_act_t * 14.0) * 0.006, 0)
+			"tip":
+				roll += sin(clampf(_act_t / dur, 0.0, 1.0) * PI) * 35.0
+			"wrap":
+				at += Vector3(cos(_act_t * 9.0) * 0.03, sin(_act_t * 9.0) * 0.025, 0)
+			"twist":
+				roll += sin(_act_t * 10.0) * 30.0
+		target = target.interpolate_with(_arm_xf(right, at, R_SHOULDER, deg_to_rad(roll)), w)
+		if w > 0.4:
+			pose = a.pose
+		k = 14.0
+		if _act_t >= dur:
+			_act = ""
 	right.xf = right.xf.interpolate_with(target, 1.0 - exp(-delta * k))
+	# Shaking hands: hunger, injury, bad air, sickness.
+	var tremble := Vitals.hand_shake()
+	if tremble > 0.0:
+		var j := Vector3(sin(_t * 31.0) + sin(_t * 47.0) * 0.6, sin(_t * 37.0 + 1.0) + sin(_t * 53.0) * 0.5, 0.0)
+		sway = sway.translated(j * 0.0028 * tremble).rotated_local(Vector3.FORWARD, sin(_t * 41.0) * 0.01 * tremble)
 	right.root.transform = sway * right.xf
 	_pose_hand(right, pose, delta)
 
@@ -339,8 +400,14 @@ func _process(delta: float) -> void:
 	var peak := maxf(lv.x, maxf(lv.y, lv.z))
 	if peak > 0.85:
 		lv *= 0.85 / peak
+	var blood := Vitals.blood()
 	for m in _materials:
 		m.set_shader_parameter(&"hand_light", lv)
+		m.set_shader_parameter(&"blood", blood)
+	var bandaged := Vitals.bandage_h > 0.0
+	for b in _bandages:
+		b.visible = bandaged
+	dose = Vitals.badge()
 	if _lume:
 		_lume.set_shader_parameter(&"hand_light", lv)
 		_film.set_shader_parameter(&"hand_light", lv)

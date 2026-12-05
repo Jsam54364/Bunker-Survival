@@ -57,6 +57,22 @@ func add_dynamic(piece: String, world_xf: Transform3D, room: int, variant := "cl
 
 
 ## Bake everything and add the meshes and collision under `parent`.
+## Only the moving pieces added since: something made after the level was built (an item
+## put back in your hand), lit like the rest.
+func build_loose(lamps: Array, ao: Callable, sees: Callable) -> void:
+	for d: Dictionary in _dynamic:
+		var mesh := ArrayMesh.new()
+		for key: String in d.builders:
+			var mb: MeshBuilder = d.builders[key]
+			var parts := key.split("|")
+			mb.bake(lamps, ao, sees, d.xf)
+			mb.commit(KitLibrary.material(parts[0], parts[1] == "true", parts[2]), mesh)
+		var node: MeshInstance3D = d.node
+		node.mesh = mesh
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_dynamic.clear()
+
+
 func build(parent: Node3D, lamps: Array, ao: Callable, sees: Callable) -> void:
 	for key: String in _static:
 		var mb: MeshBuilder = _static[key]
