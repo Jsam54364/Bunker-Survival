@@ -112,11 +112,16 @@ func _run() -> void:
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await _frames(12)
+	check(main.in_title and main.title.visible and get_tree().paused, "the game opens on its title screen, the bunker drifting behind it")
+	main.new_game(-1, false)
+	await _frames(8)
+	check(not main.in_title and not main.title.visible and not get_tree().paused, "NEW GAME starts it")
 	check(main.world_vp.size.y == 448, "world renders 448 lines tall (%s)" % str(main.world_vp.size))
 	var home: HomeBunker = main.level
 	check(home.triangle_total > 5000 and home.triangle_total < 60000, "home bunker triangles: %d" % home.triangle_total)
-	check(home.draw_calls < 140, "home bunker draw calls: %d (all rooms; the culler draws a few)" % home.draw_calls)
-	check(home.switches.size() == 6, "a light switch in every room but the stairwell (%d)" % home.switches.size())
+	check(home.draw_calls < 260, "home bunker draw calls: %d (all 11 rooms; the culler draws a few)" % home.draw_calls)
+	home = main.level
+	check(home.switches.size() == 8, "a light switch for each of the 8 light groups (%d)" % home.switches.size())
 	var problems := home.layout.validate()
 	for prob in problems:
 		print("      ", prob)
@@ -245,6 +250,7 @@ func _run() -> void:
 	await _diegetic(main)
 	await _physics_items(main)
 	await _survival(main)
+	await _storage(main)
 	await _derelict(main)
 
 	main.menu.open()
@@ -397,7 +403,7 @@ func _survival(main: Node) -> void:
 	var keep_v := {}
 	for k: String in vit_keys:
 		keep_v[k] = Vitals.get(k)
-	var keep_stash: Dictionary = Game.stash.duplicate()
+	var keep_pack: Array = Game.pack.duplicate()
 	var keep_clock := [Game.day, Game.minute_of_day]
 
 	# --- the machinery, simulated
@@ -548,7 +554,7 @@ func _survival(main: Node) -> void:
 	await _frames(4)
 	check(not Systems.generator_running, "flipping the stop switch (on the end facing the door) shuts it down")
 
-	# --- using things: pick them up off the stash shelves and flick down
+	# --- using things: pick them up off the supply shelves and press USE
 	var find := func(id: String) -> Pickup:
 		for pk: Pickup in home.stash_items:
 			if is_instance_valid(pk) and pk.item_id == id and not pk.consuming:
@@ -568,18 +574,21 @@ func _survival(main: Node) -> void:
 		pk.grab()
 		main.held = pk
 	var food: Pickup = find.call("can_food")
-	check(food != null, "the stash is laid out on the workshop shelves (%d things)" % home.stash_items.size())
+	check(food != null, "the starting supplies are laid out on the workshop shelves (%d things)" % home.stash_items.size())
 	grab.call(food)
 	await _frames(3)
 	main._pending_holds.append(p.camera.unproject_position(food.world_center()))
 	await _frames(4)
 	check(main.held == food, "hold a finger on a tin of food to pick it up (%s)" % main.held)
-	var cans: int = Game.stash.get("can_food", 0)
+	await _frames(6)
+	check(main.held == food and main.hand_buttons.visible and main.hand_buttons.mode == "item",
+		"it stays in your hand with the finger lifted, and USE / THROW / DROP / PACK come up")
 	Vitals.hunger = 0.3
-	main._on_hold_released(Vector2(40, 2400))
+	main.use_held()
 	await _frames(3)
-	check(Vitals.hunger > 0.6 and main.held == null and food.consuming, "flick down: you eat it (hunger %.2f)" % Vitals.hunger)
-	check(Game.stash.get("can_food", 0) == cans - 1, "and it's gone from the stash")
+	check(Vitals.hunger > 0.6 and main.held == null and food.consuming, "USE: you eat it (hunger %.2f)" % Vitals.hunger)
+	await _frames(3)
+	check(main.hand_buttons.mode == "", "and the buttons go away")
 	await _seconds(0.8)
 	check(not is_instance_valid(food), "the tin's gone from the world too")
 
@@ -597,9 +606,12 @@ func _survival(main: Node) -> void:
 	await _frames(2)
 	in_hand.call(fuel)
 	await _seconds(0.5)
-	main._on_hold_released(Vector2(0, 2400))
+	main.use_held()
 	await _seconds(1.8)
-	check(absf(Systems.fuel_l - 15.0) < 0.3, "look at the generator and flick it down: it's poured in (%.1f L)" % Systems.fuel_l)
+	check(absf(Systems.fuel_l - 15.0) < 0.3, "look at the generator and press USE: it's poured in (%.1f L)" % Systems.fuel_l)
+	check(main.held == fuel and fuel.item_id == "fuel_can_empty", "and you keep the empty can (%s)" % (fuel.item_id if is_instance_valid(fuel) else "gone"))
+	main.drop_held()
+	await _frames(2)
 
 	var cart: Pickup = find.call("scrubber_cartridge")
 	grab.call(cart)
@@ -615,9 +627,9 @@ func _survival(main: Node) -> void:
 	await _frames(2)
 	in_hand.call(cart)
 	await _seconds(0.5)
-	main._on_hold_released(Vector2(0, 2400))
+	main.use_held()
 	await _seconds(1.8)
-	check(Systems.scrubber_life > Systems.SCRUBBER_LIFE - 0.1, "flick a cartridge down at the scrubber's hatch: it's swapped in")
+	check(Systems.scrubber_life > Systems.SCRUBBER_LIFE - 0.1, "USE a cartridge at the scrubber's hatch: it's swapped in")
 
 	var pur := home.purifier
 	p.global_position = Vector3(8.6, 0.05, 6.6)
@@ -637,26 +649,30 @@ func _survival(main: Node) -> void:
 	await _frames(2)
 	in_hand.call(mask)
 	await _frames(4)
-	main._on_hold_released(Vector2(0, 2400))
+	main.use_held()
 	await _seconds(0.8)
-	check(Vitals.mask_on and float(main.post.get_shader_parameter("mask")) > 0.9, "flick the gas mask down: you're looking out through its lenses")
+	check(Vitals.mask_on and float(main.post.get_shader_parameter("mask")) > 0.9, "USE the gas mask: you're looking out through its lenses")
 	_touch(7, Vector2(cs.x * 0.7, 20), true)
 	for k in 6:
 		_drag(7, Vector2(cs.x * 0.7, 20 + 40 * (k + 1)), Vector2(0, 40))
 		await _frames(1)
 	_touch(7, Vector2(cs.x * 0.7, 260), false)
 	await _frames(3)
-	check(not Vitals.mask_on and Game.stash.get("gas_mask", 0) >= 1, "a swipe down from the top edge pulls it off (it drops in front of you)")
+	check(not Vitals.mask_on and main.held != null and main.held.item_id == "gas_mask", "a swipe down from the top edge pulls it off, into your hand")
+	main.drop_held()
+	await _frames(2)
 
 	# --- sleep, and blacking out
 	Vitals.energy = 0.2
 	var m0 := Game.day * 1440.0 + Game.minute_of_day
 	p.global_position = Vector3(10.4, 0.05, 2.6)
-	var bed: Hotspot = home.bunks[0]
-	var db := bed.global_position - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
+	var bed: Furniture = home.bunks[0]
+	var bc := bed.global_transform * bed.bounds().get_center()
+	p.global_position = main.level.bed_position()
+	var db := bc - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
 	p.face(atan2(-db.x, -db.z), atan2(db.y, Vector2(db.x, db.z).length()))
 	await _frames(3)
-	main._pending_taps.append(p.camera.unproject_position(bed.global_position))
+	main._pending_taps.append(p.camera.unproject_position(bc))
 	await _seconds(3.0)
 	var slept := Game.day * 1440.0 + Game.minute_of_day - m0
 	check(Vitals.energy > 0.9 and slept > 240.0 and not main._out, "tap your bunk: you sleep %.1f hours and wake rested" % (slept / 60.0))
@@ -670,7 +686,7 @@ func _survival(main: Node) -> void:
 		Systems.set(k, keep_s[k])
 	for k: String in keep_v:
 		Vitals.set(k, keep_v[k])
-	Game.stash = keep_stash
+	Game.pack = keep_pack
 	Game.day = keep_clock[0]
 	Game.minute_of_day = keep_clock[1]
 	main._load_level("home")
@@ -792,6 +808,220 @@ func _culling(main: Node, label: String) -> void:
 	await _frames(2)
 
 
+## Look at a world point from where the player stands.
+func _look(p: Player, at: Vector3) -> void:
+	var d := at - (p.global_position + Vector3(0, Player.EYE_HEIGHT, 0))
+	p.face(atan2(-d.x, -d.z), atan2(d.y, Vector2(d.x, d.z).length()))
+
+
+func _hand_item(main: Node, id: String) -> Pickup:
+	var p: Player = main.player
+	var pk: Pickup = main.level.spawn_item(id, p.camera.global_transform * Transform3D(Basis(), main.HAND))
+	pk.grab()
+	main.held = pk
+	return pk
+
+
+## Everything in the bunker can be moved, things go in and on it, the pack, the new
+## rooms, and saving.
+func _storage(main: Node) -> void:
+	var p: Player = main.player
+	var home: HomeBunker = main.level
+	Game.pack.clear()
+	check(home.furniture.size() >= 35, "the bunker's furniture is all movable pieces (%d)" % home.furniture.size())
+	check(home.layout.rooms.size() == 11, "eleven rooms with the med bay, bathroom, hangar and its corridor (%d)" % home.layout.rooms.size())
+
+	# --- moving a chair
+	var chair: Furniture = null
+	for f: Furniture in home.furniture:
+		if f.uid == "common_room_chair_1":
+			chair = f
+	p.global_position = Vector3(3.75, 0.05, 5.25)
+	_look(p, chair.global_position + Vector3(0, 0.45, 0))
+	await _frames(3)
+	main._pending_holds.append(p.camera.unproject_position(chair.global_position + Vector3(0, 0.45, 0)))
+	await _frames(3)
+	check(main.moving == chair and main.hand_buttons.mode == "furniture", "hold a finger on a chair: you pick it up (PLACE / TURN / CANCEL)")
+	p.global_position = Vector3(4.8, 0.05, 5.0)
+	_look(p, Vector3(6.3, 0.0, 5.0))
+	await _frames(6)
+	var at := chair.global_position
+	check(Vector2(at.x - 6.3, at.z - 5.0).length() < 0.35 and absf(at.y) < 0.02 and main.move_ok,
+		"it follows your eyes across the floor and shows green where it fits (%.2f, %.2f)" % [at.x, at.z])
+	var yaw0: float = main._move_yaw
+	main._on_hand_button("turn")
+	await _frames(3)
+	check(absf(wrapf(chair.global_transform.basis.get_euler().y - yaw0 - PI / 4.0, -PI, PI)) < 0.02, "TURN turns it 45 degrees")
+	p.global_position = Vector3(5.0, 0.05, 5.4)
+	_look(p, Vector3(3.75, 0.8, 5.4))
+	await _frames(4)
+	check(not main.move_ok, "over the crate it turns red (%.2f, %.2f)" % [chair.global_position.x, chair.global_position.z])
+	main._on_hand_button("place")
+	await _frames(2)
+	check(main.moving == chair, "and won't go down there")
+	p.global_position = Vector3(4.8, 0.05, 5.0)
+	_look(p, Vector3(6.3, 0.0, 5.0))
+	await _frames(6)
+	main._on_hand_button("place")
+	await _frames(3)
+	var placed := chair.global_position
+	check(main.moving == null and chair.collision_layer == 3 and chair.mesh.material_overlay == null
+		and Vector2(placed.x - 6.3, placed.z - 5.0).length() < 0.35, "PLACE puts it down there, solid again (%s, %s, %d)" % [main.moving, placed, chair.collision_layer])
+	check(home.room_at(chair.global_position) == chair.room, "and it's lit for the room it's in now")
+
+	# --- whatever's on the table goes with it
+	var table: Furniture = null
+	for f: Furniture in home.furniture:
+		if f.uid == "common_room_table_1":
+			table = f
+	var tin := _spawn_item(home, "can_food", table.global_position + Vector3(0.2, 0.78, 0.0))
+	await _seconds(0.8)
+	var rel: Vector3 = table.global_transform.affine_inverse() * tin.global_position
+	p.global_position = Vector3(4.6, 0.05, 5.5)
+	_look(p, table.global_position + Vector3(-0.35, 0.7, 0.2))
+	await _frames(3)
+	main._pending_holds.append(p.camera.unproject_position(table.global_position + Vector3(-0.35, 0.7, 0.2)))
+	await _frames(2)
+	check(main.moving == table and tin in main._riders, "pick the table up and the tin on it rides along")
+	_look(p, Vector3(6.0, 0.0, 3.4))
+	await _frames(6)
+	var rel2: Vector3 = table.global_transform.affine_inverse() * tin.global_position
+	check(table.global_position.distance_to(Vector3(4.6, 0, 4.2)) > 0.5 and rel2.distance_to(rel) < 0.01,
+		"it stays put on top while the table moves (%s, %s -> %s)" % [table.global_position, rel, rel2])
+	main._on_hand_button("cancel")
+	await _seconds(0.5)
+	check(main.moving == null and table.global_position.distance_to(Vector3(4.6, 0, 4.2)) < 0.01
+		and tin.get_parent() == home and not tin.freeze, "CANCEL puts it back where it was")
+
+	# --- setting things down by hand
+	tin.queue_free()
+	var bar := _hand_item(main, "ration_bar")
+	p.global_position = Vector3(4.6, 0.05, 5.3)
+	_look(p, Vector3(4.75, 0.76, 4.25))
+	await _frames(4)
+	main.hand_buttons.pressed.emit("drop")
+	await _seconds(1.0)
+	check(main.held == null and absf(bar.global_position.y - 0.76) < 0.05
+		and Vector2(bar.global_position.x - 4.75, bar.global_position.z - 4.25).length() < 0.12,
+		"DROP sets it down where you look, on the table (%.2f m up)" % bar.global_position.y)
+
+	# --- the pack
+	main._pending_holds.append(p.camera.unproject_position(bar.world_center()))
+	await _frames(3)
+	check(main.held == bar, "pick it up again")
+	main.pack_held()
+	await _frames(2)
+	check(Game.pack == ["ration_bar"] and main.held == null, "PACK puts it in your backpack")
+	main.open_pack()
+	await _frames(3)
+	check(main.pack_view.visible and not main.controls.enabled, "the pack opens and you look into it")
+	main._take_from_pack(0)
+	await _frames(3)
+	check(Game.pack.is_empty() and main.held != null and main.held.item_id == "ration_bar"
+		and not main.pack_view.visible and main.controls.enabled, "tap something in it: out it comes, into your hand")
+	main.drop_held()
+	Game.pack.assign(["fuel_can", "fuel_can"])
+	check(not Pack.fits(Game.pack, "fuel_can"), "two fuel cans fill the bag's floor for cans")
+	Game.pack.clear()
+	for i in 60:
+		if not Pack.fits(Game.pack, "can_food"):
+			break
+		Game.pack.append("can_food")
+	var can := _hand_item(main, "can_food")
+	await _frames(2)
+	main.pack_held()
+	check(main.held == can and Game.pack.size() >= 16, "a pack full of tins (%d of them) takes no more" % Game.pack.size())
+	main.drop_held()
+	Game.pack.clear()
+
+	# --- fuel barrels
+	var src: Furniture = home.barrels[2]
+	var dst: Furniture = home.barrels[1]
+	src.set_meta("litres", 40.0)
+	dst.set_meta("litres", 0.0)
+	p.global_position = Vector3(0.4, 0.05, 3.0)
+	await _frames(2)
+	var jerry := _hand_item(main, "fuel_can_empty")
+	_look(p, src.global_transform * src.bounds().get_center())
+	await _seconds(0.4)
+	main.use_held()
+	await _frames(3)
+	check(main.held == jerry and jerry.item_id == "fuel_can" and absf(float(src.get_meta("litres")) - 30.0) < 0.01,
+		"USE an empty can at a barrel: you fill it from the tap")
+	_look(p, dst.global_transform * dst.bounds().get_center())
+	await _seconds(0.4)
+	main.use_held()
+	await _frames(3)
+	check(main.held == jerry and jerry.item_id == "fuel_can_empty" and absf(float(dst.get_meta("litres")) - 10.0) < 0.01,
+		"and pour it into another (you keep the can)")
+	main.drop_held()
+	await _frames(2)
+
+	# --- a locker
+	var locker: Furniture = home.lockers[0]
+	locker.interact(p)
+	await _seconds(0.5)
+	check(locker.get_meta("open") and absf(locker.extra[0].rotation.y + 1.9) < 0.05, "tap a locker: its door swings open")
+	locker.interact(p)
+	await _seconds(0.5)
+
+	# --- the bathroom
+	Systems.water_l = 20.0
+	Vitals.wounds = 0.6
+	var valve: Vector3 = (home.shower_valve.get_child(0) as Node3D).global_position
+	p.global_position = Vector3(10.9, 0.05, 8.0)
+	_look(p, valve)
+	await _frames(3)
+	main._pending_taps.append(p.camera.unproject_position(valve))
+	await _frames(4)
+	check(home.shower_water > 0.0 and Vitals.wounds == 0.0 and Systems.water_l < 15.0, "turn the shower on: it washes you clean (and uses water)")
+	var w0 := Systems.water_l
+	home.toilet_flush.interact(p)
+	check(Systems.water_l < w0 - 3.9, "the toilet flushes from the clean tank")
+	Vitals.thirst = 0.3
+	home.basins[1].use_tap()
+	await _seconds(1.8)
+	check(Vitals.thirst > 0.5, "the sink: a drink of water")
+
+	# --- the med bay bed
+	var got := []
+	var spy := func(med: bool) -> void: got.append(med)
+	home.sleep_requested.connect(spy)
+	Vitals.energy = 0.3
+	home.bunks[2].interact(p)
+	await _seconds(3.2)
+	home.sleep_requested.disconnect(spy)
+	check(got == [true] and Vitals.energy > 0.9 and Vitals.heal_rate == 1.0 and not main._out, "sleep in the med bay's bed (it heals faster)")
+
+	# --- saving
+	var keep_slot := Game.slot
+	Game.slot = 2
+	Systems.fuel_l = 33.0
+	Game.pack.append("bandage")
+	check(main.save_game(), "save (at home)")
+	check(SaveGame.exists(2) and SaveGame.latest() == 2, "into slot 3, and it's the one CONTINUE loads")
+	var saved_day := Game.day
+	Systems.fuel_l = 1.0
+	Game.pack.clear()
+	main.load_game(2)
+	await _frames(6)
+	home = main.level
+	var chair2: Furniture = null
+	for f: Furniture in home.furniture:
+		if f.uid == "common_room_chair_1":
+			chair2 = f
+	check(absf(Systems.fuel_l - 33.0) < 0.01 and Game.pack == ["bandage"] and Game.day == saved_day, "LOAD brings it all back: fuel, your pack, the day")
+	check(chair2 != null and chair2.global_position.distance_to(placed) < 0.01, "and the chair where you put it")
+	var bar2: Pickup = null
+	for pk: Pickup in home.find_children("*", "Pickup", true, false):
+		if pk.item_id == "ration_bar":
+			bar2 = pk
+	check(bar2 != null and absf(bar2.global_position.y - 0.76) < 0.05, "and the ration bar still on the table")
+	SaveGame.erase(2)
+	Game.slot = keep_slot
+	Game.pack.clear()
+
+
 func _spawn_item(parent: Node, id: String, pos: Vector3) -> Pickup:
 	var pk := Pickup.new()
 	pk.setup(null, Transform3D(Basis(), pos), 0, "clean", id)
@@ -851,9 +1081,10 @@ func _physics_items(main: Node) -> void:
 	p.face(0.0, 0.15)
 	await _frames(20)
 	var from := can.world_center()
-	main._on_hold_released(Vector2(0, -2600))
+	check(main.held == can, "lift the finger: it stays in your hand")
+	main.throw_held()
 	await _frames(3)
-	check(main.held == null and not can.held and can.linear_velocity.length() > 3.0, "a flick throws it (%.1f m/s)" % can.linear_velocity.length())
+	check(main.held == null and not can.held and can.linear_velocity.length() > 3.0, "THROW throws it (%.1f m/s)" % can.linear_velocity.length())
 	await _seconds(1.2)
 	var flew := Vector2(can.global_position.x - from.x, can.global_position.z - from.z).length()
 	check(flew > 1.0 and can.global_position.y > -0.2, "it flies %.1f m and lands on the floor" % flew)
@@ -954,4 +1185,4 @@ func _derelict(main: Node) -> void:
 	d.exit_door.use()
 	await _seconds(2.5)
 	check(main.level is HomeBunker and Game.location == "home", "the derelict's exit takes you home")
-	check(Game.stash.size() > 0, "and what you carried goes into the stash (%s)" % Items.describe(Game.stash))
+	check(Game.pack.size() > 0, "and what's in your pack comes home with you (%s)" % ", ".join(Game.pack))

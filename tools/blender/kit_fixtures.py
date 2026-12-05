@@ -127,6 +127,60 @@ def drum_paint(r, px):
     return _rust(img, 0.5 + r * 0.5, px, 67)
 
 
+def mirror(r, px):
+    """Old mirror: grey-blue with a pale streak, foxed spots creeping in from the edge."""
+    img, xx, yy = _canvas(px, "#5d676b")
+    streak = np.exp(-((xx + yy * 0.6 - 0.7) / 0.08) ** 2)
+    img = img + streak[..., None] * 0.28
+    edge = np.minimum(np.minimum(xx, 1 - xx), np.minimum(yy, 1 - yy))
+    rng = np.random.default_rng(3)
+    spots = rng.random((px, px)) < 0.004 * np.exp(-edge * 12)[..., None].squeeze()
+    img[spots] = _hex("#2e2a22")
+    img = img * (1 - 0.35 * np.exp(-edge * 18))[..., None]
+    return np.clip(img, 0, 1)
+
+
+def tarp(r, px):
+    """Olive tarpaulin: woven, creased, dusty."""
+    img, xx, yy = _canvas(px, "#4a4d33")
+    weave = 0.5 + 0.5 * np.sin(xx * math.tau * 40) * np.sin(yy * math.tau * 40)
+    img = img * (0.9 + 0.12 * weave)[..., None]
+    crease = np.abs(np.sin((xx * 3 + yy * 1.3) * math.tau * 0.5))
+    img = img * (0.78 + 0.22 * crease)[..., None]
+    dust = np.clip(1.0 - yy * 1.4, 0, 1)
+    img = img * (1 - 0.25 * dust[..., None]) + _hex("#7a7358") * 0.25 * dust[..., None]
+    return _rust(np.clip(img, 0, 1), 0.2 + r * 0.3, px, 81)
+
+
+def corrugated(r, px):
+    """Corrugated steel shutter: ribs, paint worn to rust."""
+    img, xx, yy = _canvas(px, "#5c5f52")
+    rib = 0.5 + 0.5 * np.cos(yy * math.tau * 10)
+    img = img * (0.62 + 0.45 * rib)[..., None]
+    return _rust(np.clip(img, 0, 1), 0.55 + r * 0.4, px, 83)
+
+
+def dirt(r, px):
+    """Packed earth and sand that has pushed in under the shutter."""
+    img, xx, yy = _canvas(px, "#5e4f38")
+    rng = np.random.default_rng(11)
+    n = rng.random((px, px))
+    img = img * (0.8 + 0.35 * n)[..., None]
+    pebbles = rng.random((px, px)) > 0.985
+    img[pebbles] = _hex("#8a806a")
+    return np.clip(img, 0, 1)
+
+
+def curtain(r, px):
+    """Shower curtain: grubby off-white plastic with faded stripes and mildew at the hem."""
+    img, xx, yy = _canvas(px, "#b9b6a6")
+    stripes = (np.sin(xx * math.tau * 5) > 0.6)
+    img[stripes] = img[stripes] * 0.82
+    mold = np.clip((yy - 0.75) * 4, 0, 1)
+    img = img * (1 - 0.45 * mold[..., None]) + _hex("#3c4a2a") * 0.45 * mold[..., None]
+    return np.clip(img, 0, 1)
+
+
 CELLS = {
     "panel":      (0, 0, (0.6, 0.6), "tile", True, BM.olive),
     "steel":      (1, 0, (0.3, 0.3), "tile", True, BM.steel),
@@ -150,10 +204,16 @@ CELLS = {
     "rad_label":  (3, 2, (1.0, 1.0), "fill", False, None),
     "drum":       (4, 2, (1.0, 1.0), "tile", True, None),
     "sheet":      (5, 2, (1.0, 1.0), "tile", True, BM.steel),
+    "mirror":     (6, 2, (0.5, 0.6), "fill", True, None),
+    "tarp":       (7, 2, (1.5, 1.5), "tile", False, None),
+    "corrugated": (0, 3, (1.0, 1.0), "tile", True, None),
+    "dirt":       (1, 3, (1.0, 1.0), "tile", False, None),
+    "curtain":    (2, 3, (0.6, 0.6), "tile", False, None),
 }
 DRAWN = {"dial_fuel": _dial(icon_fuel), "dial_water": _dial(icon_water), "dial_air": _dial(icon_air),
          "dial_power": _dial(icon_power), "pleat": pleat, "water": water, "rad_label": rad_label,
-         "drum": drum_paint}
+         "drum": drum_paint, "mirror": mirror, "tarp": tarp, "corrugated": corrugated, "dirt": dirt,
+         "curtain": curtain}
 FINE = {"dial_fuel": 6.0, "dial_water": 6.0, "dial_air": 6.0, "dial_power": 6.0}
 KIT = kitlib.Kit("fixtures", CELLS, drawn=DRAWN, grid=8, fine=FINE)
 
@@ -502,11 +562,157 @@ def piece_jagged_metal():
     return p
 
 
+# =========================================================================== bathroom
+
+def piece_toilet():
+    """Toilet against a wall (back towards -z): bowl, seat, cistern with a yellow flush
+    lever. Origin floor centre."""
+    p = P(KIT, "toilet", "prop")
+    m = p.mark()
+    p.lathe([(0.0, 0.0), (0.12, 0.0), (0.13, 0.08), (0.15, 0.25), (0.19, 0.38), (0.19, 0.4), (0.15, 0.4),
+             (0.11, 0.3), (0.0, 0.28)], 14, "ceramic")
+    p.xform_since(m, lambda q: (q[0], q[1], q[2] * 1.3 + 0.05))
+    m = p.mark()
+    p.lathe([(0.15, 0.4), (0.195, 0.4), (0.195, 0.42), (0.15, 0.42), (0.15, 0.4)], 14, "black", join=False)
+    p.xform_since(m, lambda q: (q[0], q[1], q[2] * 1.3 + 0.05))
+    p.box((0, 0.6, -0.21), (0.42, 0.38, 0.17), "ceramic")
+    p.box((0, 0.805, -0.21), (0.45, 0.03, 0.19), "ceramic")
+    p.box((0.17, 0.74, -0.115), (0.07, 0.02, 0.03), "yellow")
+    p.anchors["flush"] = (0.17, 0.74, -0.11)
+    p.tube((0, 0.41, -0.21), (0, 0.41, -0.3), 0.04, 8, "ceramic", caps=True)
+    p.solid((0, 0.21, 0.05), (0.38, 0.42, 0.5))
+    p.solid((0, 0.6, -0.21), (0.45, 0.42, 0.19))
+    return p
+
+
+SINK_Y = 0.86
+
+
+def piece_sink():
+    """Wall basin (wall item): ceramic bowl on brackets, a steel tap block at the back (its
+    yellow handle is separate: purifier_tap), a drain pipe to the floor."""
+    p = P(KIT, "sink", "wall_item")
+    y = SINK_Y
+    z = T + 0.22
+    p.box((0, y - 0.07, z), (0.52, 0.04, 0.4), "ceramic")
+    for sx in (-1, 1):
+        p.box((sx * 0.245, y, z), (0.03, 0.14, 0.4), "ceramic")
+    for sz in (-1, 1):
+        p.box((0, y, z + sz * 0.185), (0.52, 0.14, 0.03), "ceramic")
+    p.quad((-0.23, y - 0.045, z - 0.17), (0.23, y - 0.045, z - 0.17), (0.23, y - 0.045, z + 0.17),
+           (-0.23, y - 0.045, z + 0.17), "water", (0, 1, 0))
+    for sx in (-1, 1):
+        p.box((sx * 0.18, y - 0.15, T + 0.12), (0.03, 0.16, 0.22), "steel")
+    p.box((0, y + 0.1, T + 0.05), (0.2, 0.08, 0.08), "steel")
+    p.pipe([(0, y + 0.1, T + 0.09), (0, y + 0.1, T + 0.17), (0, y + 0.04, T + 0.17)], 0.012, 6, "steel", bend=0.02)
+    p.anchors["tap"] = (0.07, y + 0.14, T + 0.05)
+    p.anchors["spout"] = (0, y + 0.035, T + 0.17)
+    p.anchors["basin"] = (0, y - 0.045, z)
+    p.pipe([(0, y - 0.09, z), (0, y - 0.3, z), (0, y - 0.35, T + 0.05), (0, 0.0, T + 0.05)], 0.02, 6, "steel", bend=0.04)
+    p.solid((0, y, z), (0.52, 0.18, 0.4))
+    return p
+
+
+def piece_shower():
+    """Shower in a corner (walls at -x and -z): tray, riser and head on the back wall, a
+    yellow valve (separate turning: anchor valve), a curtain on a rail round the two open
+    sides, half drawn. Origin at the tray's floor centre."""
+    p = P(KIT, "shower", "prop")
+    w = 0.9
+    p.box((0, 0.04, 0), (w, 0.08, w), "ceramic", skip=("bottom",))
+    p.quad((-w / 2 + 0.05, 0.081, -w / 2 + 0.05), (w / 2 - 0.05, 0.081, -w / 2 + 0.05), (w / 2 - 0.05, 0.081, w / 2 - 0.05),
+           (-w / 2 + 0.05, 0.081, w / 2 - 0.05), "steel", (0, 1, 0))
+    p.tube((0, 0.082, 0), (0, 0.085, 0), 0.04, 8, "black", caps=True)
+    bz = -w / 2 + 0.03
+    p.tube((0.0, 0.08, bz), (0.0, 2.0, bz), 0.016, 6, "steel", caps=True)
+    p.pipe([(0.0, 1.98, bz), (0.0, 2.05, bz + 0.05), (0.0, 2.0, bz + 0.25)], 0.014, 6, "steel", bend=0.04)
+    p.tube((0.0, 2.0, bz + 0.25), (0.0, 1.95, bz + 0.25), 0.06, 10, "steel", caps=True)
+    p.anchors["head"] = (0.0, 1.94, bz + 0.25)
+    p.box((0.0, 1.15, bz + 0.03), (0.12, 0.12, 0.04), "steel")
+    p.anchors["valve"] = (0.0, 1.15, bz + 0.05)
+    rail = 2.05
+    p.tube((w / 2, rail, -w / 2), (w / 2, rail, w / 2), 0.01, 5, "steel", caps=True)
+    p.tube((-w / 2, rail, w / 2), (w / 2, rail, w / 2), 0.01, 5, "steel", caps=True)
+    # curtain, bunched near the corner of the open sides
+    for k in range(5):
+        a = (w / 2, rail - 0.03, w / 2 - k * 0.07)
+        b = (w / 2 + (0.03 if k % 2 else -0.03), rail - 0.03, w / 2 - (k + 1) * 0.07)
+        p.quad(a, b, (b[0], 0.3, b[2]), (a[0], 0.3, a[2]), "curtain", (1, 0, 0))
+        p.quad(b, a, (a[0], 0.3, a[2]), (b[0], 0.3, b[2]), "curtain", (-1, 0, 0))
+    p.solid((0, 0.04, 0), (w, 0.08, w))
+    p.solid((w / 2, 1.2, 0.25), (0.06, 1.8, 0.4))
+    return p
+
+
+def piece_mirror():
+    p = P(KIT, "mirror", "wall_item")
+    y = 1.55
+    p.box((0, y, T + 0.012), (0.42, 0.56, 0.024), "steel", skip=("back",))
+    p.quad((-0.19, y + 0.26, T + 0.025), (0.19, y + 0.26, T + 0.025), (0.19, y - 0.26, T + 0.025),
+           (-0.19, y - 0.26, T + 0.025), "mirror", (0, 0, 1))
+    p.box((0, y - 0.31, T + 0.05), (0.42, 0.02, 0.1), "ceramic")
+    return p
+
+
+# =========================================================================== hangar
+
+def piece_hangar_truck():
+    """A truck under a tarp, parked for good: the cab's nose and the wheels show under
+    the cover. 5.2 long (along x, nose at +x), 2.2 wide. Origin floor centre."""
+    p = P(KIT, "hangar_truck", "prop")
+    rng = __import__("random").Random(17)
+    for x in (-1.8, -0.7, 1.75):
+        for sz in (-1, 1):
+            p.tube((x, 0.45, sz * 0.95), (x, 0.45, sz * 1.1), 0.45, 12, "rubber", caps=True)
+            p.tube((x, 0.45, sz * 1.1), (x, 0.45, sz * 1.115), 0.25, 10, "steel", caps=True)
+    p.box((0, 0.75, 0), (5.0, 0.3, 1.9), "machine", skip=())
+    p.box((2.55, 0.85, 0), (0.12, 0.5, 2.0), "steel")
+    for k in range(6):
+        p.box((2.62, 1.05 + k * 0.05, 0), (0.02, 0.025, 1.2), "black", skip=("back",))
+    # tarp: cab and cargo humps, sagging folds, hanging skirts
+    p.rbox((1.65, 1.75, 0), (1.9, 1.5, 2.25), (0, 0, -3), "tarp")
+    p.rbox((-1.0, 1.85, 0), (3.6, 1.75, 2.3), (0, 0, 1), "tarp")
+    for k in range(7):
+        x = -2.6 + k * 0.75 + rng.uniform(-0.1, 0.1)
+        for sz in (-1, 1):
+            p.rbox((x, 1.05, sz * 1.16), (0.7, 0.75, 0.05), (rng.uniform(-6, 6), 0, sz * rng.uniform(4, 9)), "tarp")
+    p.rbox((-1.0, 2.75, 0.3), (2.4, 0.1, 1.2), (8, 0, 2), "tarp")
+    p.rbox((1.4, 2.53, -0.3), (1.2, 0.08, 1.0), (-6, 10, 0), "tarp")
+    p.solid((0, 1.3, 0), (5.3, 2.6, 2.3))
+    return p
+
+
+def piece_rollup_door():
+    """The hangar's vehicle door, shut and buried: a corrugated shutter 3.6 m wide in its
+    rails with the roller box over it, earth and sand pushed in under its sagging foot.
+    Wall item spanning 3.6 m centred on its origin."""
+    p = P(KIT, "rollup_door", "wall_item")
+    w, h = 3.6, 3.7
+    z = T + 0.04
+    p.quad((-w / 2, h, z), (w / 2, h, z), (w / 2, 0.0, z + 0.06), (-w / 2, 0.0, z + 0.06), "corrugated", (0, 0, 1))
+    for k in range(9):
+        y = 0.2 + k * 0.4
+        p.box((0, y, z + 0.02 + 0.06 * (1 - y / h)), (w, 0.03, 0.025), "corrugated", skip=("back",))
+    for sx in (-1, 1):
+        p.box((sx * (w / 2 + 0.06), h / 2, T + 0.06), (0.12, h, 0.12), "steel", skip=("back",))
+    p.box((0, h + 0.25, T + 0.25), (w + 0.4, 0.5, 0.5), "machine", skip=("back",))
+    rng = __import__("random").Random(23)
+    for k in range(9):
+        x = -w / 2 + 0.2 + k * (w - 0.4) / 8 + rng.uniform(-0.1, 0.1)
+        hh = rng.uniform(0.25, 0.55)
+        p.rbox((x, hh * 0.35, z + 0.35 + rng.uniform(0, 0.25)), (0.75, hh, 0.9), (rng.uniform(-18, 18), rng.uniform(0, 90), rng.uniform(-12, 12)), "dirt")
+    p.rbox((0, 0.12, z + 0.95), (2.6, 0.24, 0.9), (6, 0, 0), "dirt")
+    p.solid((0, h / 2, T + 0.1), (w + 0.3, h, 0.2))
+    p.solid((0, 0.3, z + 0.55), (w, 0.6, 1.1))
+    return p
+
+
 PIECES = [piece_gauge_panel, piece_gauge_needle, piece_warn_lens,
           piece_gen_handle, piece_gen_cord, piece_gen_cap, piece_gen_fan, piece_toggle_base, piece_toggle_lever,
           piece_lamp_green, piece_lamp_amber, piece_scrubber, piece_scrubber_fan, piece_scrubber_hatch,
           piece_purifier, piece_purifier_canister, piece_purifier_tap, piece_water_stream,
-          piece_rad_drum, piece_rad_slick, piece_jagged_metal]
+          piece_rad_drum, piece_rad_slick, piece_jagged_metal,
+          piece_toilet, piece_sink, piece_shower, piece_mirror, piece_hangar_truck, piece_rollup_door]
 
 
 if __name__ == "__main__":

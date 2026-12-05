@@ -18,12 +18,21 @@ Every push to `main` builds a debug APK with GitHub Actions.
 - **Use things:** anything painted **yellow** can be used. Tap light switches, door handles and loose loot; your hand reaches for what you tap. Your hand at the bottom of the screen changes shape when you look at something usable (ready to grip, point or pinch).
 - **Work things by hand:** put your finger on it and drag. **Blast-door wheels:** circle your finger round the wheel (about a full turn, in as many strokes as you like). **Breaker levers:** drag the handle up. **Container bolts:** drag the bolt sideways and the lid springs open. A tap on these only budges them.
 - **Your watch:** tap the left side of the screen to raise your left wrist: the time, the day, and the dosimeter badge on the strap (its film darkens with the radiation you take in). Tap again to lower it. The clock runs a game minute every two seconds.
-- **Loose items are physics objects:** walk into them to shove them; **hold a finger** on one to pick it up in your hand (look around and walk while carrying it), lift your finger to drop it, or **flick up and lift** to throw it.
-- **Use what you're holding: flick down** as you lift your finger. Looking at a machine that takes it, it goes in (a fuel can is poured into the generator, a cartridge into the air scrubber, a filter or purification tablets into the water purifier). Otherwise you use it on yourself: eat, drink, bandage a cut, take pills, put the gas mask on, screw a new filter onto the mask you're wearing.
-- **Gas mask off:** swipe down from the very top edge of the screen (right half). It drops in front of you.
-- **Sleep:** tap the lower bunk in the dormitory. You sleep until rested (one to nine hours) unless something wakes you.
-- **Runs:** the blast door at the top of the home stairwell leads to a derelict bunker. Find its logbook (in a strongbox in the deepest room) and leave through the door you came in by; what you carry goes into your stash at home.
-- **Pause / settings:** the faint **II** in the top-right corner, or the back button.
+- **Loose items are physics objects:** walk into them to shove them; **hold a finger** on one to pick it up. It stays in your hand when you lift your finger (walk and look around with it), and four buttons come up on the right edge:
+  - **USE:** looking at something that takes it, it goes in (a fuel can into the generator or a fuel barrel, an empty can under a barrel's tap to fill it, a cartridge into the air scrubber, a filter or purification tablets into the water purifier). Otherwise you use it on yourself: eat, drink, bandage a cut, take pills, put the gas mask on, screw a new filter onto the mask you're wearing. A fuel can you've poured stays in your hand, empty.
+  - **THROW** it where you're looking. **DROP:** looking at a surface in reach (a shelf, a table, inside an open crate or locker, the floor) it's set down right there, upright; otherwise you let it fall.
+  - **PACK** puts it in your backpack (greyed out when it won't fit).
+- **Tap a loose item** to put it straight in your pack.
+- **Your pack:** the **PACK** plate top left opens it: you look down into the bag with everything in it, laid out on its floor. It holds what fits on the floor (keycards and the logbook go in your pockets). Tap something to take it out into your hand.
+- **Furniture:** hold a finger on any piece (chairs, tables, crates, shelves, racks, lockers, bunks, pallets, fuel barrels, the med bay's cart and bed...) to pick it up. It follows where you look, **green** where it fits and **red** where it doesn't (into a wall, another piece or you). **PLACE / TURN** (45°) **/ CANCEL**. Anything on it or in it goes along. Plumbed-in and wired machinery stays put: the generator, the water tank, scrubber, purifier, toilet, sinks, shower, doors and stairs.
+- **Gas mask off:** swipe down from the very top edge of the screen (right half). It comes off into your hand.
+- **Sleep:** tap a bunk in the dormitory, or the med bay's bed (you heal twice as fast there). You sleep until rested (one to nine hours) unless something wakes you.
+- **Runs:** the blast door at the top of the home stairwell leads to a derelict bunker. Find its logbook (in a strongbox in the deepest room) and leave through the door you came in by. What's in your pack comes home with you: unpack it by hand.
+- **Pause / settings:** the faint **II** in the top-right corner, or the back button. **SAVE GAME** (at home only) and **MAIN MENU** are there too.
+
+## Title screen and saving
+
+The game opens on its title screen over a slow drift through the bunker: **CONTINUE** (the save you used last), **NEW GAME**, **LOAD GAME**, **SETTINGS**, **QUIT**. There are three save slots; starting a new game over a slot that has a save asks you to tap it again. You save at home: from the pause menu, and automatically when you get home from a run and when you wake up. A save keeps the clock, your body, the machinery and the whole home bunker as you left it (every loose item, where you've moved the furniture, how much fuel is in each barrel). A derelict isn't kept: it's rebuilt from its seed.
 
 ## The PS2 look
 
@@ -36,7 +45,7 @@ Every push to `main` builds a debug APK with GitHub Actions.
 - **Room culling through doorways** (`RoomCuller`): from where you stand, only your room and the rooms you can see through doorways (narrowing the view at each doorway, through as many as line up) are drawn; everything else moves to a render layer the camera skips. Shut doors and blast doors hide what's behind them; rooms behind rubble stay drawn (there are gaps over it). Loose items are put in whichever room they're in now. On average 2 of 15-20 derelict rooms are drawn. The smoke test checks it can't hide anything you could see: from 60 spots, rays through the screen (stopped by walls and shut doors) must only ever reach rooms that are drawn.
 - **Far plane at the fog:** nothing past where the fog is total is drawn.
 - **One render pass for the world and your arms** (no overlay viewport to clear and composite).
-- Measured with `perf_tour` (72 views over the home bunker and two derelicts): **46 → 21 draw calls and 11.3k → 5.7k triangles** per frame on average.
+- Measured with `perf_tour` (72 views over the home bunker and two derelicts): **56 → 25 draw calls and 12.3k → 5.8k triangles** per frame on average (the home bunker, with every piece of furniture its own movable mesh: 30 draw calls).
 
 ## Survival
 
@@ -57,7 +66,12 @@ Everything runs on the game clock, at home or away, and none of it is ever shown
 - **Battery:** every light and machine draws from it; the generator charges it. On a nearly flat battery the lights sag and stutter; flat, with the generator off, everything goes dark and the machines stop. Lights you leave on keep drawing while you're away.
 - **Air scrubber** (utility room): keeps the air breathable while it has power and its cartridge lasts. Switch, status lamp (green working, blinking amber when the cartridge is nearly spent), hatch for a new cartridge.
 - **Water purifier** (utility room): pumps water seeping into the cistern through its filter into the clean tank. Switch, status lamp, filter canister underneath. **Tap the tap to drink.** Purification tablets make a batch safe without power.
-- **The stash:** what you bring home is laid out on the workshop shelves, one real item for each thing you have. You start with a little food and water, a fuel can, a bandage, painkillers, a scrubber cartridge and a gas mask.
+- **Storage:** everything is a real object where you put it. You start with a little food and water, a fuel can, a bandage, painkillers, a scrubber cartridge and a gas mask on the workshop shelves. Shelves, racks, open crates, lockers (tap to open the door), tables and the workbench all hold things. **Fuel barrels** (200 L, in the generator room and the hangar) store fuel: pour a can in with USE, or USE an empty can at one to fill it from its tap. Tap a barrel to knock on it and hear how full it is.
+
+**The rooms:** the common room, dormitory, generator room, workshop, utility room, airlock and stairwell, plus:
+- **Med bay** (off the generator room): a hospital bed you heal faster in, an IV stand, a medicine cabinet, a supply cart and a sink.
+- **Bathroom** (off the dormitory): a sink (drink, rinse your hands), a toilet that flushes from the clean tank, and a shower that washes the blood off (it uses 6 L of clean water).
+- **Hangar** (down a corridor from the workshop): a buried vehicle bay, 12 x 6 m and 6 m high, with a truck under a tarp, storage racks, pallets, open crates and fuel barrels, and the vehicle door, buried under tons of earth.
 
 **Derelicts** add hazards: rooms with foul air (the fog thickens and turns a sickly green-brown as you walk in: the flooded wing always, often the collapsed tunnel, now and then a deep sealed room), leaking waste drums sitting in a faint glowing slick, and torn sheet metal that cuts you if you walk into it. Fuel cans, scrubber cartridges and purifier filters turn up in storage, generator rooms and med bays.
 
@@ -90,9 +104,9 @@ Every plan is checked: nothing overlaps or pokes into a wall, every door has a c
 3. [x] Procedural derelict-bunker generator (dressing, decay, loot), seed in settings
 4. [x] Diegetic UI core: hands, watch, interaction, gauges, physical gestures
 5. [x] Survival stats and bunker machinery
-6. [ ] Backpack, workbench crafting, auto-sketched map, journal, radio
+6. [ ] Backpack (done early: the 3D pack view), workbench crafting, auto-sketched map, journal, radio
 7. [ ] Surface zones, weather, day/night, threats
-8. [ ] Save/load, audio pass, physical title screen, polish and performance
+8. [ ] Save/load (done early: 3 slots), audio pass, title screen (done early), polish and performance
 
 ## Layout
 
@@ -119,6 +133,10 @@ assets/textures/           shared textures (matcap)
 scenes/tests/              smoke test (CI) and visual tour (screenshots)
 ```
 
+## Credits
+
+The menu font is **Anton** by Vernon Adams, under the SIL Open Font License 1.1 (`assets/fonts/Anton-OFL.txt`). Everything else (models, textures, UI plates, the title lettering) is generated by the scripts in `tools/`.
+
 ## Regenerating assets (dev)
 
 ```
@@ -129,6 +147,7 @@ python3 tools/blender/kit_items.py         # every loot item
 python3 tools/blender/kit_fixtures.py      # gauge panel, machinery parts, hazards
 python3 tools/blender/kit_body.py          # your arms (skinned, painted skin), the watch
 python3 tools/blender/shared_textures.py   # matcap
+python3 tools/ui/make_ui.py                # menu plates, panel, title lettering, vignette
 ```
 
 ## Tests (dev)
@@ -140,4 +159,6 @@ xvfb-run -s "-screen 0 512x512x24" godot --rendering-driver opengl3 --resolution
 xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/hands_tour.tscn    # arms, poses, watch
 xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/perf_tour.tscn     # draw calls, culling on/off
 xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/survival_tour.tscn # machinery, body, hazards
+xvfb-run -s "-screen 0 1600x720x24" godot --rendering-driver opengl3 --resolution 1600x720 res://scenes/tests/storage_tour.tscn  # title, new rooms, carrying, the pack
+godot --headless --path . res://scenes/tests/plan_dump.tscn   # home floor plan as JSON + layout problems
 ```

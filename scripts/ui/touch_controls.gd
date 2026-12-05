@@ -33,6 +33,7 @@ var move_vector := Vector2.ZERO   # x right, y forward, length <= 1
 var blockers: Array[Control] = [] # touches that start on these are ignored (e.g. pause button)
 var last_touch_msec := 0
 var claim := Callable()           # (pos) -> bool: does a touch here start a gesture?
+var enabled := true               # off while a full-screen panel (the pack) is up
 
 var _move_index := -1
 var _move_origin := Vector2.ZERO
@@ -50,6 +51,8 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if not enabled:
+		return
 	if event is InputEventScreenTouch:
 		_touch(event)
 	elif event is InputEventScreenDrag:

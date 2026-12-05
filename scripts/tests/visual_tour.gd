@@ -12,7 +12,7 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await _wait(0.6)
-	main.menu.close()
+	main.new_game(-1, false)
 	var home: HomeBunker = main.level
 	await _shot("01_spawn")
 	_place(Vector3(7.4, 0.05, 5.5), deg_to_rad(90.0), -0.08)

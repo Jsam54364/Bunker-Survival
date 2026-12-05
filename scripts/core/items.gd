@@ -30,6 +30,7 @@ const DB := {
 	"scrubber_cartridge": {"name": "Scrubber cartridge", "piece": "scrubber_cartridge", "kind": "power", "machine": "scrubber"},
 	"purifier_filter": {"name": "Purifier filter", "piece": "purifier_filter", "kind": "water", "machine": "purifier"},
 	"fuel_can": {"name": "Fuel can", "piece": "fuel_can", "kind": "power", "machine": "generator"},
+	"fuel_can_empty": {"name": "Empty fuel can", "piece": "fuel_can", "kind": "power", "machine": "barrel"},
 	# tools & materials
 	"scrap": {"name": "Scrap metal", "piece": "scrap", "kind": "material"},
 	"parts": {"name": "Electrical parts", "piece": "parts", "kind": "material"},

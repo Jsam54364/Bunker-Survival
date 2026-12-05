@@ -18,9 +18,6 @@ signal consumed
 
 var item_id := ""
 var held := false
-## One of the things kept at home (Game.stash), laid out on the workshop shelves: a tap
-## only names it (you pick it up to use it), and using it up takes it off the stash.
-var stash := false
 var consuming := false
 var center_local := Vector3.ZERO   # middle of the item's box in its own space
 
@@ -157,16 +154,14 @@ func hand_pose() -> String:
 func interact(_by: Node) -> void:
 	if consuming:
 		return
-	if stash:
-		var how := "flick down to use it" if not Items.use_of(item_id).is_empty() or Items.machine_of(item_id) != "" else "it's for later"
-		Hints.say("%s. Hold a finger on it to pick it up; %s." % [Items.display_name(item_id), how])
+	if not Game.take(item_id):
+		Hints.say("%s: no room in your pack. Hold a finger on it to carry it in your hand." % Items.display_name(item_id))
 		return
-	Game.add_item(item_id)
 	var info: Dictionary = Items.DB.get(item_id, {})
 	if info.get("objective", false):
 		Hints.say("The bunker's logbook. That's what you came for. Head back to the entrance.", 4.5)
 	else:
-		Hints.say("Picked up: %s" % Items.display_name(item_id))
+		Hints.say("Into your pack: %s" % Items.display_name(item_id))
 	held = false
 	collision_layer = 0
 	collision_mask = 0
@@ -181,8 +176,7 @@ func interact(_by: Node) -> void:
 
 
 ## Used up: it stops being a physics object, glides to `to` (a world transform) over
-## `seconds` (to your mouth, into a machine) and is gone. Kept-at-home items come off the
-## stash.
+## `seconds` (to your mouth, into a machine) and is gone.
 func consume(to: Transform3D, seconds := 0.6) -> void:
 	if consuming:
 		return
@@ -191,11 +185,14 @@ func consume(to: Transform3D, seconds := 0.6) -> void:
 	freeze = true
 	collision_layer = 0
 	collision_mask = 0
-	if stash:
-		Game.take_from_stash(item_id)
 	var tw := create_tween()
 	tw.tween_property(self, "global_transform", to, seconds).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_interval(0.15)
 	tw.tween_callback(func() -> void:
 		consumed.emit()
 		queue_free())
+
+
+## Becomes another item of the same shape (a fuel can, full or empty).
+func set_item(id: String) -> void:
+	item_id = id

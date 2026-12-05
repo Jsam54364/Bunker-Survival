@@ -13,7 +13,7 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await _wait(0.6)
-	main.menu.close()
+	main.new_game(-1, false)
 	var total := {"off": Vector2.ZERO, "on": Vector2.ZERO, "n": 0}
 	await _measure("home", total)
 	for sd in [4242, 24757]:

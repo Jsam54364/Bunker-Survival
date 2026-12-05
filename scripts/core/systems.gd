@@ -173,3 +173,44 @@ func draw_water(litres: float) -> float:
 	var got := minf(litres, water_l)
 	water_l -= got
 	return got
+
+
+# ---------------------------------------------------------------------------- saving
+
+const SAVED := ["fuel_l", "generator_running", "battery_kwh", "air", "water_l", "raw_l", "scrubber_on", "scrubber_life", "purifier_on", "purifier_life", "lights_on"]
+var _defaults := {}
+
+
+func _ready() -> void:
+	for k: String in SAVED:
+		_defaults[k] = _copy(get(k))
+
+
+func reset() -> void:
+	for k: String in SAVED:
+		set(k, _copy(_defaults[k]))
+
+
+func to_dict() -> Dictionary:
+	var d := {}
+	for k: String in SAVED:
+		d[k] = _copy(get(k))
+	return d
+
+
+func from_dict(d: Dictionary) -> void:
+	reset()
+	for k: String in SAVED:
+		if d.has(k):
+			var v: Variant = d[k]
+			if get(k) is Array:
+				var arr: Array = get(k)
+				arr.clear()
+				for x: Variant in v:
+					arr.append(x)
+			else:
+				set(k, type_convert(v, typeof(get(k))))
+
+
+static func _copy(v: Variant) -> Variant:
+	return v.duplicate() if v is Array or v is Dictionary else v

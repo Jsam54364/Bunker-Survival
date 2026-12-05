@@ -1,6 +1,7 @@
 extends Node
-## Run state (autoload "Game"): where you are, the derelict's seed, what you carry, and
-## the clock. Stage 6 turns the carried items into the backpack; Stage 8 saves all of this.
+## Run state (autoload "Game"): where you are, the derelict's seed, your backpack, the
+## home bunker's things (where its loose items and furniture are, what's in the fuel
+## barrels) and the clock. SaveGame writes all of it (with Systems and Vitals) to a slot.
 ##
 ## The clock runs while the game isn't paused: one game minute every two real seconds,
 ## so a day is 48 real minutes. You start on day 1 just before seven in the morning.
@@ -12,11 +13,20 @@ var location := "home"          # "home" or "derelict"
 var runs := 0
 var current_seed := 0           # the derelict you're in (or were last in)
 var next_seed := -1             # -1: derive from the world seed and the run count
-## Kept at home (item id -> count), laid out on the workshop shelves. You start with a
-## few days' basics and a gas mask.
-var stash := {"can_food": 2, "ration_bar": 1, "water_bottle": 1, "fuel_can": 1, "bandage": 1,
+## What a new game starts with, laid out on the workshop shelves: a few days' basics, a
+## fuel can, a gas mask.
+const START_SUPPLIES := {"can_food": 2, "ration_bar": 1, "water_bottle": 1, "fuel_can": 1, "bandage": 1,
 	"pills": 1, "scrubber_cartridge": 1, "gas_mask": 1}
-var carried := {}               # picked up on this run
+var pack: Array = []            # your backpack (item ids), see Pack
+var carried := {}               # what you've picked up on this run (id -> count)
+## The home bunker as you left it: loose items [{id, xf: [12 floats]}], moved furniture
+## {uid: [12 floats]}, fuel barrels {uid: litres}. home_built: false until the first visit
+## (that one lays out START_SUPPLIES).
+var home_items: Array = []
+var furniture := {}
+var barrels := {}
+var home_built := false
+var slot := 0                   # save slot in use
 var keys := {}                  # keycard colour -> true, this run only
 var objective_done := false
 var day := 1
@@ -50,13 +60,12 @@ func start_run() -> int:
 	return current_seed
 
 
-## Back home: everything carried goes into the stash. Returns what was brought back.
+## Back home. Your pack stays packed (unpack it by hand). Returns what you picked up.
 func end_run() -> Dictionary:
 	var brought := carried.duplicate()
-	for id: String in carried:
+	for id: String in carried.keys():
 		if Items.DB.get(id, {}).has("key"):
-			continue
-		stash[id] = stash.get(id, 0) + carried[id]
+			brought.erase(id)
 	carried.clear()
 	keys.clear()
 	location = "home"
@@ -64,14 +73,28 @@ func end_run() -> Dictionary:
 	return brought
 
 
-## Blacked out on a run: whatever you'd picked up is gone, and you're home.
+## Blacked out on a run: your pack's gone, and you're home.
 func lose_run() -> Dictionary:
-	var lost := carried.duplicate()
+	var lost := {}
+	for id: String in pack:
+		lost[id] = lost.get(id, 0) + 1
+	pack.clear()
 	carried.clear()
 	keys.clear()
 	location = "home"
 	inventory_changed.emit()
 	return lost
+
+
+## Put something in your pack (keys and the logbook in your pockets). False if it
+## doesn't fit.
+func take(id: String) -> bool:
+	if not Pack.pocketed(id):
+		if not Pack.fits(pack, id):
+			return false
+		pack.append(id)
+	add_item(id)
+	return true
 
 
 func add_item(id: String, count := 1) -> void:
@@ -110,13 +133,54 @@ func pass_time(minutes: float) -> void:
 		left -= m
 
 
-## Use up one of something kept at home.
-func take_from_stash(id: String) -> void:
-	if stash.get(id, 0) > 1:
-		stash[id] -= 1
-	else:
-		stash.erase(id)
+## A fresh game (New Game): day 1, nothing found, the home bunker as built.
+func reset() -> void:
+	location = "home"
+	runs = 0
+	current_seed = 0
+	next_seed = -1
+	pack.clear()
+	carried.clear()
+	keys.clear()
+	objective_done = false
+	home_items.clear()
+	furniture.clear()
+	barrels.clear()
+	home_built = false
+	day = 1
+	minute_of_day = 6.0 * 60.0 + 40.0
 	inventory_changed.emit()
+
+
+func to_dict() -> Dictionary:
+	return {"runs": runs, "next_seed": next_seed, "pack": pack, "home_items": home_items, "furniture": furniture,
+		"barrels": barrels, "home_built": home_built, "day": day, "minute": minute_of_day,
+		"world_seed": Rng.world_seed}
+
+
+func from_dict(d: Dictionary) -> void:
+	reset()
+	runs = int(d.get("runs", 0))
+	next_seed = int(d.get("next_seed", -1))
+	pack = Array(d.get("pack", []))
+	home_items = Array(d.get("home_items", []))
+	furniture = d.get("furniture", {})
+	barrels = d.get("barrels", {})
+	home_built = bool(d.get("home_built", false))
+	day = int(d.get("day", 1))
+	minute_of_day = float(d.get("minute", 400.0))
+	if d.has("world_seed"):
+		Rng.set_world_seed(int(d.world_seed))
+
+
+static func xf_to_array(xf: Transform3D) -> Array:
+	var b := xf.basis
+	return [b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z, xf.origin.x, xf.origin.y, xf.origin.z]
+
+
+static func array_to_xf(a: Array) -> Transform3D:
+	return Transform3D(Basis(Vector3(a[0], a[1], a[2]), Vector3(a[3], a[4], a[5]), Vector3(a[6], a[7], a[8])),
+		Vector3(a[9], a[10], a[11]))
 
 
 ## Minutes since midnight (for the watch hands).

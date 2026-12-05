@@ -6,6 +6,8 @@ extends Control
 
 signal closed
 signal explore_requested(seed: int)
+signal save_requested
+signal main_menu_requested
 
 const INK := Color(0.86, 0.82, 0.66)
 const DIM_INK := Color(0.6, 0.58, 0.5)
@@ -14,6 +16,12 @@ var _sens_label: Label
 var _seed_label: Label
 var _seed_edit: LineEdit
 var _footer: Label
+var _right: VBoxContainer
+var _title: Label
+var _resume: Button
+var _save: Button
+var _to_menu: Button
+var settings_only := false   # opened from the title screen: just the settings
 
 
 func _ready() -> void:
@@ -21,7 +29,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
-	theme = _make_theme()
+	theme = WastelandTheme.get_theme()
 
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.62)
@@ -40,9 +48,11 @@ func _ready() -> void:
 
 	var title := Label.new()
 	title.text = "PAUSED"
-	title.add_theme_font_size_override("font_size", 38)
+	title.add_theme_font_size_override("font_size", 46)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	outer.add_child(title)
+	_title = title
+	outer.add_child(WastelandTheme.hazard_bar(10))
 
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 36)
@@ -89,6 +99,7 @@ func _ready() -> void:
 	right.add_theme_constant_override("separation", 10)
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(right)
+	_right = right
 	var head := Label.new()
 	head.text = "DERELICT SEED"
 	head.add_theme_color_override("font_color", DIM_INK)
@@ -122,11 +133,28 @@ func _ready() -> void:
 		explore_requested.emit(Game.next_seed))
 	right.add_child(fresh)
 
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 14)
+	outer.add_child(row2)
 	var resume := Button.new()
 	resume.text = "RESUME"
-	resume.custom_minimum_size.y = 72
+	resume.custom_minimum_size.y = 76
+	resume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	resume.pressed.connect(close)
-	outer.add_child(resume)
+	row2.add_child(resume)
+	_resume = resume
+	_save = Button.new()
+	_save.text = "SAVE GAME"
+	_save.custom_minimum_size.y = 76
+	_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_save.pressed.connect(func() -> void: save_requested.emit())
+	row2.add_child(_save)
+	_to_menu = Button.new()
+	_to_menu.text = "MAIN MENU"
+	_to_menu.custom_minimum_size.y = 76
+	_to_menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_to_menu.pressed.connect(func() -> void: main_menu_requested.emit())
+	row2.add_child(_to_menu)
 
 	_footer = Label.new()
 	_footer.add_theme_font_size_override("font_size", 20)
@@ -148,15 +176,28 @@ func _update_sens() -> void:
 	_sens_label.text = "Look speed  %.2f" % float(Settings.get_value("look_sensitivity"))
 
 
+## Say how saving went (or why you can't).
+func saved(text: String) -> void:
+	_footer.text = text
+
+
 func open() -> void:
 	if visible:
 		return
+	_title.text = "SETTINGS" if settings_only else "PAUSED"
+	_right.visible = not settings_only
+	_save.visible = not settings_only
+	_to_menu.visible = not settings_only
+	_resume.text = "BACK" if settings_only else "RESUME"
+	_save.disabled = Game.location != "home"
+	_save.text = "SAVE GAME" if Game.location == "home" else "SAVE AT HOME"
 	if Game.location == "derelict":
 		_seed_label.text = "This derelict: %d\nThe next one: %d" % [Game.current_seed, Game.upcoming_seed()]
 	else:
 		_seed_label.text = "Next derelict (through the exit on the landing): %d" % Game.upcoming_seed()
 	_seed_edit.text = ""
-	_footer.text = "v%s  ·  world seed %d  ·  runs %d" % [ProjectSettings.get_setting("application/config/version"), Rng.world_seed, Game.runs]
+	_footer.text = "v%s  ·  world seed %d  ·  runs %d  ·  slot %d" % [ProjectSettings.get_setting("application/config/version"),
+		Rng.world_seed, Game.runs, Game.slot + 1]
 	visible = true
 	get_tree().paused = true
 
@@ -165,46 +206,7 @@ func close() -> void:
 	if not visible:
 		return
 	visible = false
-	get_tree().paused = false
+	if not settings_only:
+		get_tree().paused = false
+	settings_only = false
 	closed.emit()
-
-
-func _make_theme() -> Theme:
-	var t := Theme.new()
-	t.default_font_size = 26
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = Color(0.065, 0.07, 0.065, 0.96)
-	panel.border_color = Color(0.42, 0.4, 0.3)
-	panel.set_border_width_all(2)
-	panel.set_content_margin_all(26)
-	t.set_stylebox("panel", "PanelContainer", panel)
-	for state in ["normal", "hover", "pressed", "focus"]:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.16, 0.16, 0.13) if state != "pressed" else Color(0.32, 0.29, 0.18)
-		sb.border_color = Color(0.5, 0.46, 0.3)
-		sb.set_border_width_all(2 if state != "focus" else 0)
-		if state == "focus":
-			sb.draw_center = false
-		sb.set_content_margin_all(10)
-		t.set_stylebox(state, "Button", sb)
-	var edit := StyleBoxFlat.new()
-	edit.bg_color = Color(0.03, 0.035, 0.03)
-	edit.border_color = Color(0.5, 0.46, 0.3)
-	edit.set_border_width_all(2)
-	edit.set_content_margin_all(10)
-	t.set_stylebox("normal", "LineEdit", edit)
-	t.set_stylebox("focus", "LineEdit", edit)
-	for cls in ["Label", "Button", "CheckButton", "LineEdit"]:
-		t.set_color("font_color", cls, INK)
-	t.set_color("font_placeholder_color", "LineEdit", DIM_INK)
-	t.set_color("font_hover_color", "Button", INK)
-	t.set_color("font_pressed_color", "Button", Color(1, 0.95, 0.75))
-	t.set_color("font_hover_color", "CheckButton", INK)
-	t.set_color("font_pressed_color", "CheckButton", INK)
-	t.set_color("font_hover_pressed_color", "CheckButton", INK)
-	var grabber := StyleBoxFlat.new()
-	grabber.bg_color = Color(0.3, 0.29, 0.22)
-	grabber.content_margin_top = 4
-	grabber.content_margin_bottom = 4
-	t.set_stylebox("slider", "HSlider", grabber)
-	return t

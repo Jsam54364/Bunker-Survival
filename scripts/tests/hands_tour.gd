@@ -13,7 +13,7 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await _wait(0.6)
-	main.menu.close()
+	main.new_game(-1, false)
 	var vm: Viewmodel = main.viewmodel
 	_place(Vector3(7.4, 0.05, 5.5), deg_to_rad(90.0), -0.08)
 	await _shot("01_rest")
@@ -35,10 +35,10 @@ func _ready() -> void:
 	vm.set_watch(false)
 	vm.dose = 0.0
 	# The gauge panel on the generator room's south wall, and the hand ready by it.
-	_place(Vector3(0.0, 0.05, 4.7), PI, -0.08)
+	_place(Vector3(-0.9, 0.05, 4.95), PI, -0.08)
 	await _wait(1.5)
 	await _shot("04_gauges")
-	_place(Vector3(-0.1, 0.05, 5.15), PI + 0.1, -0.12)
+	_place(Vector3(-0.95, 0.05, 5.25), PI + 0.1, -0.12)
 	await _wait(0.8)
 	await _shot("04b_gauges_close")
 	# Looking at the airlock wheel: the hand shapes up to grip.

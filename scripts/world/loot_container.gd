@@ -5,6 +5,7 @@ extends StaticBody3D
 ## lid springs up and whatever is inside is taken. A tap only rattles it. The body is part
 ## of the room mesh and collision; this node is the touch volume, the lid and the bolt.
 
+var _piece := ""
 var contents := {}   # item id -> count
 var opened := false
 var lid: MeshInstance3D
@@ -24,6 +25,7 @@ func _init() -> void:
 
 func setup(asm: KitAssembler, xf: Transform3D, piece: String, room: int, variant: String, items: Dictionary) -> void:
 	contents = items
+	_piece = piece
 	transform = xf
 	var hinge := KitLibrary.anchor(piece, "lid")
 	lid = asm.add_dynamic(piece + "_lid", xf * Transform3D(Basis(), hinge), room, variant)
@@ -107,9 +109,23 @@ func open() -> void:
 	if contents.is_empty():
 		Hints.say("Empty.")
 		return
+	# What fits goes in your pack; the rest is left out on top for you to carry.
+	var left := {}
+	var level := get_parent()
+	var top := KitLibrary.bounds(_piece).end.y + 0.04
+	var k := 0
 	for id: String in contents:
-		Game.add_item(id, contents[id])
+		for n in int(contents[id]):
+			if Game.take(id):
+				continue
+			left[id] = left.get(id, 0) + 1
+			if level and level.has_method("spawn_item"):
+				var off := Vector3(-0.18 + 0.18 * (k % 3), top, -0.08 + 0.16 * (k / 3))
+				level.spawn_item(id, global_transform * Transform3D(Basis(), off))
+				k += 1
 	if contents.has("logbook"):
 		Hints.say("The bunker's logbook is in here. That's what you came for. Head back to the entrance.", 4.5)
+	elif left.is_empty():
+		Hints.say("Found: %s (into your pack)" % Items.describe(contents))
 	else:
-		Hints.say("Found: %s" % Items.describe(contents))
+		Hints.say("Found: %s. No room in your pack for %s: it's left on top." % [Items.describe(contents), Items.describe(left)])

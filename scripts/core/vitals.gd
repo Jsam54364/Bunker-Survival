@@ -41,6 +41,7 @@ var mask_cracked := 0.0
 var painkiller_h := 0.0
 var iodine_h := 0.0
 var asleep := false
+var heal_rate := 1.0      # sleeping in the med bay's bed heals faster
 
 var env_air := 1.0       # the air where you stand (set every frame by main)
 var env_dose := 0.0      # rad an hour where you stand
@@ -99,7 +100,7 @@ func _step(h: float) -> void:
 		dmg += 0.02
 	var regen := 0.0
 	if hunger > 0.25 and thirst > 0.25 and bleeding < 0.05 and choke < 0.05:
-		regen = 0.07 if asleep else 0.03
+		regen = 0.07 * heal_rate if asleep else 0.03
 	health = clampf(health + (regen - dmg) * h, 0.0, 1.0)
 	if health > 0.5 and bleeding < 0.05:
 		wounds = maxf(wounds - h * 0.04, 0.0)
@@ -263,3 +264,48 @@ func limp() -> float:
 
 func blood() -> float:
 	return clampf(wounds + bleeding * 0.3, 0.0, 1.0)
+
+
+# ---------------------------------------------------------------------------- saving
+
+const SAVED := ["hunger", "thirst", "energy", "health", "bleeding", "wounds", "bandage_h", "sprain", "dose", "breath", "choke", "mask_on", "mask_filter", "mask_cracked", "painkiller_h", "iodine_h"]
+var _defaults := {}
+
+
+func _ready() -> void:
+	for k: String in SAVED:
+		_defaults[k] = _copy(get(k))
+
+
+func reset() -> void:
+	for k: String in SAVED:
+		set(k, _copy(_defaults[k]))
+	_out = false
+	asleep = false
+	env_air = 1.0
+	env_dose = 0.0
+
+
+func to_dict() -> Dictionary:
+	var d := {}
+	for k: String in SAVED:
+		d[k] = _copy(get(k))
+	return d
+
+
+func from_dict(d: Dictionary) -> void:
+	reset()
+	for k: String in SAVED:
+		if d.has(k):
+			var v: Variant = d[k]
+			if get(k) is Array:
+				var arr: Array = get(k)
+				arr.clear()
+				for x: Variant in v:
+					arr.append(x)
+			else:
+				set(k, type_convert(v, typeof(get(k))))
+
+
+static func _copy(v: Variant) -> Variant:
+	return v.duplicate() if v is Array or v is Dictionary else v

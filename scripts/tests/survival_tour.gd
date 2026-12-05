@@ -14,7 +14,7 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await _wait(0.6)
-	main.menu.close()
+	main.new_game(-1, false)
 	var home: HomeBunker = main.level
 	_look_at(Vector3(0.9, 0.05, 5.9), home.generator.global_position + Vector3(0.0, 0.6, 0.0))
 	await _shot("01_generator")
@@ -29,10 +29,10 @@ func _ready() -> void:
 	home.purifier.drink()
 	await _wait(0.4)
 	await _shot("04b_purifier_tap_running")
-	_look_at(Vector3(4.0, 0.05, 7.0), Vector3(3.0, 1.0, 6.3))
-	await _shot("05_stash_shelf_north")
-	_look_at(Vector3(3.6, 0.05, 6.8), Vector3(4.6, 0.9, 7.6))
-	await _shot("06_stash_shelf_south")
+	_look_at(Vector3(3.6, 0.05, 6.8), Vector3(2.2, 1.0, 6.8))
+	await _shot("05_supply_shelf_west")
+	_look_at(Vector3(3.4, 0.05, 8.3), Vector3(3.35, 0.9, 9.8))
+	await _shot("06_supply_shelf_south")
 	# The body.
 	_look_at(Vector3(6.5, 0.05, 5.3), Vector3(6.5, 1.2, 3.0))
 	Vitals.wounds = 0.6

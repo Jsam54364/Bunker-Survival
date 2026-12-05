@@ -6,8 +6,8 @@ extends Node3D
 ##                it out hard (drag away from the engine). A cold engine may need a few
 ##                pulls; a dry tank never catches
 ##   stop switch  the yellow lever on the control box: flip it down to shut it off
-##   filler cap   on the red day tank: flick a fuel can down at the generator and it's
-##                poured in (if a whole can fits)
+##   filler cap   on the red day tank: use a full fuel can on the generator and it's
+##                poured in (if a whole can fits); you keep the empty can
 ## Running, it shudders, its radiator fan spins and the gauges quiver.
 
 const PULL_MAX := 0.55          # metres of cord
@@ -90,7 +90,7 @@ func setup(asm: KitAssembler, xf: Transform3D, room: int, variant: String) -> vo
 			Hints.say("You shut the generator down."))
 	hotspots.append(stop.hotspot)
 	for hs in hotspots:
-		hs.on_accepts = func(id: String) -> bool: return id == "fuel_can"
+		hs.on_accepts = func(id: String) -> bool: return id == "fuel_can" or id == "fuel_can_empty"
 		hs.on_use = _pour
 
 
@@ -185,16 +185,18 @@ func crank() -> void:
 
 # ---------------------------------------------------------------------------- fuel
 
-## A fuel can flicked down at the generator: unscrew the cap, pour, cap back on.
+## A full fuel can used on the generator: unscrew the cap, pour, cap back on. You keep
+## the empty can (fill it again from a barrel).
 func _pour(id: String, pickup: Pickup) -> bool:
 	if id != "fuel_can" or _busy:
+		if id == "fuel_can_empty":
+			Hints.say("That can's empty. Fill it from a fuel barrel.")
 		return false
 	if Systems.fuel_l + Systems.CAN_LITRES > Systems.FUEL_CAP + 0.01:
 		Hints.say("The tank's too full for a whole can.")
 		return false
 	_busy = true
-	var over := global_transform * Transform3D(Basis(Vector3.BACK, -1.9), cap.position + Vector3(-0.16, 0.24, 0.0))
-	pickup.consume(over, 0.7)
+	pickup.set_item("fuel_can_empty")
 	var tw := create_tween()
 	tw.tween_property(cap, "position:y", cap.position.y + 0.05, 0.25)
 	tw.parallel().tween_property(cap, "rotation:y", -4.0, 0.25)

@@ -54,6 +54,21 @@ var _blink_len := 0.2
 var _mask_w := 0.0
 var geiger: AudioStreamPlayer
 var clicks := 0          # Geiger clicks so far (tests)
+var hand_buttons: HandButtons
+var pack_view: PackView
+var pack_button: Button
+var title: MainMenu
+var in_title := false
+var moving: Furniture = null      # furniture you're carrying to a new spot
+var move_ok := false
+var _move_from := Transform3D()
+var _move_yaw := 0.0
+var _move_room := -1
+var _riders: Array[Pickup] = []
+var _overlay_ok: StandardMaterial3D
+var _overlay_bad: StandardMaterial3D
+var _drift_t := 0.0
+var _backdrop_fresh := false   # the level behind the title is a new game's, untouched
 
 
 func _ready() -> void:
@@ -131,6 +146,32 @@ func _ready() -> void:
 	ui.add_child(pause_button)
 	controls.blockers.append(pause_button)
 
+	pack_button = Button.new()
+	pack_button.text = "PACK"
+	pack_button.theme = WastelandTheme.get_theme()
+	pack_button.focus_mode = Control.FOCUS_NONE
+	pack_button.add_theme_font_size_override("font_size", 26)
+	pack_button.offset_left = 18.0
+	pack_button.offset_right = 150.0
+	pack_button.offset_top = 16.0
+	pack_button.offset_bottom = 82.0
+	pack_button.pressed.connect(open_pack)
+	ui.add_child(pack_button)
+	controls.blockers.append(pack_button)
+
+	hand_buttons = HandButtons.new()
+	ui.add_child(hand_buttons)
+	controls.blockers.append_array(hand_buttons.blockers())
+	hand_buttons.pressed.connect(_on_hand_button)
+
+	pack_view = PackView.new()
+	pack_view.taken.connect(_take_from_pack)
+	pack_view.closed.connect(func() -> void: controls.enabled = true)
+	ui.add_child(pack_view)
+
+	_overlay_ok = _overlay(Color(0.3, 1.0, 0.35, 0.28))
+	_overlay_bad = _overlay(Color(1.0, 0.2, 0.15, 0.34))
+
 	fps_label = Label.new()
 	fps_label.position = Vector2(18, 12)
 	fps_label.add_theme_font_size_override("font_size", 22)
@@ -138,12 +179,36 @@ func _ready() -> void:
 	ui.add_child(fps_label)
 
 	menu = PauseMenu.new()
-	menu.closed.connect(func() -> void: controls.release_all())
+	menu.closed.connect(func() -> void:
+		controls.release_all()
+		if in_title:
+			title.open())
+	menu.save_requested.connect(func() -> void:
+		menu.saved("Saved to slot %d." % (Game.slot + 1) if save_game() else "Can't save here: you save at home."))
+	menu.main_menu_requested.connect(func() -> void:
+		menu.close()
+		show_title(true))
 	menu.explore_requested.connect(func(seed_value: int) -> void:
 		menu.close()
 		Game.set_next_seed(seed_value)
 		travel("derelict"))
 	ui.add_child(menu)
+
+	var title_layer := CanvasLayer.new()
+	title_layer.layer = 3
+	add_child(title_layer)
+	title = MainMenu.new()
+	title.new_game.connect(func(slot: int) -> void: new_game(slot))
+	title.load_game.connect(func(slot: int) -> void: load_game(slot))
+	title.settings_requested.connect(func() -> void:
+		title.close()
+		menu.settings_only = true
+		menu.open())
+	title.quit_requested.connect(func() -> void: get_tree().quit())
+	title_layer.add_child(title)
+	# The pause menu goes over the title screen too (its settings).
+	ui.remove_child(menu)
+	title_layer.add_child(menu)
 
 	var top := CanvasLayer.new()
 	top.layer = 4
@@ -161,6 +226,7 @@ func _ready() -> void:
 	viewmodel.name = "Hands"
 	viewmodel.setup(player)
 	_load_level("home")
+	_backdrop_fresh = true
 
 	geiger = AudioStreamPlayer.new()
 	geiger.stream = _click_sound()
@@ -170,16 +236,17 @@ func _ready() -> void:
 
 	Settings.changed.connect(_apply_settings)
 	_apply_settings("")
-	get_tree().create_timer(2.5, false).timeout.connect(func() -> void:
-		Hints.say("Tap the left side of the screen to check your watch.\nLevers, wheels and bolts: put your finger on them and drag.", 6.0)
-		get_tree().create_timer(7.0, false).timeout.connect(func() -> void:
-			Hints.say("The battery's running down: start the generator (west of here) with its pull-start.\nPick things up and flick down to use them: eat, drink, refuel.", 7.0)))
 	get_viewport().size_changed.connect(_on_resize)
 	_on_resize()
+	show_title()
 
 
 ## Swap the level now (no fade). "home" or "derelict" (uses Game.current_seed).
 func _load_level(kind: String) -> void:
+	_backdrop_fresh = false
+	moving = null
+	_riders.clear()
+	hand_buttons.show_none()
 	if level:
 		world_vp.remove_child(level)
 		level.free()
@@ -191,7 +258,7 @@ func _load_level(kind: String) -> void:
 		level.name = "Derelict"
 	level.travel.connect(travel)
 	if level.has_signal("sleep_requested"):
-		level.sleep_requested.connect(sleep)
+		level.sleep_requested.connect(func(med_bed: bool) -> void: sleep(med_bed))
 	world_vp.add_child(level)
 	world_vp.move_child(level, 0)
 	player.velocity = Vector3.ZERO
@@ -213,21 +280,21 @@ func travel(destination: String) -> void:
 	if _travelling:
 		return
 	_travelling = true
-	controls.release_all()
-	held = null
-	gesture = null
-	viewmodel.unfollow()
-	viewmodel.set_watch(false)
+	_stop_hands()
 	var tw := create_tween()
 	tw.tween_property(fade, "color:a", 1.0, 0.45)
 	await tw.finished
 	await get_tree().process_frame
 	var brought := {}
+	if level is HomeBunker:
+		level.record_state()
 	if destination == "derelict":
 		Game.start_run()
 	else:
 		brought = Game.end_run()
 	_load_level(destination)
+	if destination == "home":
+		save_game()
 	await get_tree().process_frame
 	tw = create_tween()
 	tw.tween_property(fade, "color:a", 0.0, 0.6)
@@ -236,7 +303,89 @@ func travel(destination: String) -> void:
 		Hints.say("A derelict bunker (seed %d). Find its logbook and get out.\nTap loose items to take them; hold a finger on one to pick it up, flick to throw." % Game.current_seed, 5.0)
 	else:
 		var what := Items.describe(brought)
-		Hints.say("Home. You brought back: %s." % what if what != "" else "Home, empty-handed.", 4.0)
+		Hints.say(("Home. You picked up: %s. Unpack it from your pack." % what if what != "" else "Home, empty-handed.")
+			+ " (Saved.)", 4.5)
+
+
+# ---------------------------------------------------------------------------- title, saving
+
+## The title screen over a slow drift through the bunker (the game waits behind it).
+## save_first: coming from the game (pause menu > MAIN MENU), so keep where you were.
+func show_title(save_first := false) -> void:
+	if save_first:
+		save_game()
+	in_title = true
+	_stop_hands()
+	Game.reset()
+	Systems.reset()
+	Vitals.reset()
+	if not _backdrop_fresh:   # behind the title: a new game's bunker, ready to start in
+		_load_level("home")
+		_backdrop_fresh = true
+	Game.home_built = true
+	get_tree().paused = true
+	pause_button.visible = false
+	pack_button.visible = false
+	title.open()
+
+
+## Start over in a save slot (slot < 0: don't save; tests).
+func new_game(slot: int, write := true) -> void:
+	if in_title and _backdrop_fresh and level is HomeBunker:
+		player.velocity = Vector3.ZERO
+		player.global_position = level.spawn_position
+		player.face(level.spawn_yaw)
+	else:
+		Game.reset()
+		Systems.reset()
+		Vitals.reset()
+		_load_level("home")
+	_backdrop_fresh = false
+	Game.slot = maxi(slot, 0)
+	if write and slot >= 0:
+		save_game()
+	_leave_title()
+	_intro_hints()
+
+
+func load_game(slot: int) -> void:
+	if not SaveGame.load(slot):
+		return
+	_load_level("home")
+	_leave_title()
+	Hints.say("Day %d, %s. Welcome back." % [Game.day, Game.clock_text().split(", ")[1]], 3.5)
+
+
+## Save to the current slot (at home only). False if you're not at home.
+func save_game() -> bool:
+	if not level is HomeBunker or Game.location != "home":
+		return false
+	level.record_state()
+	return SaveGame.save(Game.slot)
+
+
+func _leave_title() -> void:
+	in_title = false
+	title.close()
+	pause_button.visible = true
+	pack_button.visible = true
+	get_tree().paused = false
+	controls.release_all()
+
+
+func _intro_hints() -> void:
+	get_tree().create_timer(1.5, false).timeout.connect(func() -> void:
+		Hints.say("Tap the left side of the screen to check your watch.\nLevers, wheels and bolts: put your finger on them and drag.", 6.0)
+		get_tree().create_timer(7.0, false).timeout.connect(func() -> void:
+			Hints.say("The battery's running down: start the generator (west of here) with its pull-start.\nHold a finger on things to pick them up; the buttons say what you can do with them.", 7.0)))
+
+
+## While the title's up: drift slowly round the common room and back.
+func _drift(delta: float) -> void:
+	_drift_t += delta
+	var a := _drift_t * 0.05
+	player.global_position = Vector3(6.0 + sin(a) * 1.2, 0.05, 4.6 + cos(a * 0.7) * 0.6)
+	player.face(0.6 + sin(a * 0.8) * 0.9, -0.08 + sin(a * 0.5) * 0.05)
 
 
 func _on_resize() -> void:
@@ -257,8 +406,16 @@ func _apply_settings(_key: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if in_title:
+		_drift(delta)
 	if not get_tree().paused:
 		_body_fx(delta)
+		if moving:
+			hand_buttons.show_furniture(move_ok)
+		elif held:
+			hand_buttons.show_item(Pack.fits(Game.pack, held.item_id) or Pack.pocketed(held.item_id))
+		else:
+			hand_buttons.show_none()
 		player.move_input = Vector2.ZERO if _out else controls.move_vector
 	if fps_label.visible:
 		fps_label.text = "%d fps  ·  %d tris  ·  %d draws  ·  %d rooms in view" % [Engine.get_frames_per_second(),
@@ -357,15 +514,17 @@ func _physics_process(_delta: float) -> void:
 		held = null
 	for p in _pending_holds:
 		var target := pick(p)
-		if target is Pickup and held == null:
-			held = target
-			held.grab()
-			Input.vibrate_handheld(12)
+		if held == null and moving == null:
+			if target is Pickup:
+				held = target
+				held.grab()
+				Input.vibrate_handheld(12)
+			elif target is Furniture and level is HomeBunker:
+				_start_move(target)
 	_pending_holds.clear()
-	if _release_pending:
-		_release_pending = false
-		if held:
-			_throw_or_drop(_pending_release)
+	_release_pending = false
+	if moving:
+		_update_move()
 	if held and not held.carry(player.camera.global_transform * HAND):
 		held.release()
 		held = null
@@ -373,6 +532,8 @@ func _physics_process(_delta: float) -> void:
 		var c := held.world_center()
 		var local := player.camera.global_transform.affine_inverse() * c
 		viewmodel.follow(player.camera.unproject_position(c), held.hand_pose(), maxf(-local.z, 0.25))
+	elif moving:
+		viewmodel.follow(player.camera.unproject_position(moving.global_transform * moving.bounds().get_center()), "open", 0.6)
 	elif gesture == null:
 		viewmodel.unfollow()
 	_aim_tick += 1
@@ -449,44 +610,267 @@ func _grip(vp: Vector2) -> void:
 	viewmodel.follow(at, "grip")
 
 
-## Let go of the held item: a fast flick throws it where you're looking, harder the faster
-## the flick; otherwise it just drops.
-func _throw_or_drop(flick: Vector2) -> void:
-	if flick.y > FLICK_MIN * 0.8 and flick.y > absf(flick.x) * 1.2:
-		_use_held()
+## A button on the right edge (HandButtons).
+func _on_hand_button(action: String) -> void:
+	if _out or _travelling:
 		return
-	var throw := Vector3.ZERO
-	if flick.length() > FLICK_MIN:
-		var speed := clampf(remap(flick.length(), FLICK_MIN, 3200.0, 3.5, 8.5), 3.5, 8.5) / sqrt(maxf(held.mass, 1.0))
-		throw = -player.camera.global_transform.basis.z * speed + Vector3.UP * 0.9
-	held.release(throw)
+	match action:
+		"use":
+			use_held()
+		"throw":
+			throw_held()
+		"drop":
+			drop_held()
+		"pack":
+			pack_held()
+		"place":
+			_end_move(true)
+		"turn":
+			_move_yaw += PI / 4.0
+		"cancel":
+			_end_move(false)
+
+
+## Throw what's in your hand where you're looking.
+func throw_held() -> void:
+	if not held:
+		return
+	var speed := 5.5 / sqrt(maxf(held.mass, 1.0))
+	held.release(-player.camera.global_transform.basis.z * speed + Vector3.UP * 0.9)
 	held = null
 
 
-## The held item flicked down: into the machine you're looking at if it takes it,
-## otherwise on yourself (eat, drink, bandage, pills, the gas mask and its filters).
-func _use_held() -> void:
+## Put it down. Looking at a surface within reach (a shelf, a table, the floor, inside a
+## crate), it's set down right there, upright; otherwise you just let it fall.
+func drop_held() -> void:
+	if not held:
+		return
 	var p := held
 	held = null
+	var spot: Variant = _set_down_spot(p)
+	if spot == null:
+		p.release()
+		return
+	p.release()
+	p.linear_velocity = Vector3.ZERO
+	p.angular_velocity = Vector3.ZERO
+	p.global_transform = Transform3D(Basis(Vector3.UP, player.yaw), spot as Vector3)
+
+
+func _set_down_spot(p: Pickup) -> Variant:
+	var cam := player.camera
+	var from := cam.global_position
+	var dir := -cam.global_transform.basis.z
+	var space := player.get_world_3d().direct_space_state
+	var skip: Array[RID] = [player.get_rid(), p.get_rid()]
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * INTERACT_RANGE, 1 | 8, skip)
+	var hit := space.intersect_ray(q)
+	if not hit:
+		return null
+	var at: Vector3 = hit.position
+	if (hit.normal as Vector3).y < 0.65:
+		# the front edge of a shelf or crate: look for its top just beyond
+		var down := PhysicsRayQueryParameters3D.create(at + dir * 0.14 + Vector3.UP * 0.3, at + dir * 0.14 + Vector3.DOWN * 0.4, 1 | 8, skip)
+		var top := space.intersect_ray(down)
+		if not top or (top.normal as Vector3).y < 0.65:
+			return null
+		at = top.position
+	return at + Vector3.UP * 0.004
+
+
+## Into your pack, if there's room.
+func pack_held() -> void:
+	if not held:
+		return
+	var id := held.item_id
+	if not Pack.pocketed(id) and not Pack.fits(Game.pack, id):
+		Hints.say("No room in your pack for that.")
+		return
+	Game.take(id)
+	var p := held
+	held = null
+	p.consume(player.camera.global_transform * Transform3D(Basis(), Vector3(0.0, -0.45, -0.1)), 0.25)
+	Hints.say("Into your pack: %s." % Items.display_name(id))
+
+
+## Open your pack (the button top left) and look into it.
+func open_pack() -> void:
+	if _out or _travelling or in_title or moving:
+		return
+	controls.release_all()
+	controls.enabled = false
+	pack_view.open()
+
+
+func _take_from_pack(index: int) -> void:
+	if held:
+		Hints.say("Your hand's full: put that down first.")
+		return
+	if index < 0 or index >= Game.pack.size() or not level.has_method("spawn_item"):
+		return
+	var id: String = Game.pack[index]
+	Game.pack.remove_at(index)
+	pack_view.close()
+	var pk: Pickup = level.spawn_item(id, player.camera.global_transform * Transform3D(Basis(), HAND))
+	pk.grab()
+	held = pk
+	Hints.say("Out of your pack: %s." % Items.display_name(id))
+
+
+# ---------------------------------------------------------------------------- moving furniture
+
+## Pick a piece of furniture up: it follows where you look, green where it fits, red
+## where it doesn't, with anything that was on it or in it going along.
+func _start_move(f: Furniture) -> void:
+	moving = f
+	_move_room = f.room
+	_move_from = f.global_transform
+	_move_yaw = f.global_transform.basis.get_euler().y
+	f.collision_layer = 0
+	var box := f.global_transform * f.bounds()
+	box = box.grow(0.05)
+	box.size.y += 0.6
+	_riders.clear()
+	for pk: Pickup in level.find_children("*", "Pickup", true, false):
+		if pk.consuming or pk == held:
+			continue
+		if box.has_point(pk.world_center()):
+			var xf := pk.global_transform
+			pk.freeze = true
+			pk.get_parent().remove_child(pk)
+			f.add_child(pk)
+			pk.global_transform = xf
+			_riders.append(pk)
+	Input.vibrate_handheld(20)
+	Hints.say("%s: look where it should go, then PLACE. TURN turns it." % f.label())
+
+
+func _update_move() -> void:
+	var f := moving
+	var cam := player.camera
+	var from := cam.global_position
+	var dir := -cam.global_transform.basis.z
+	var space := player.get_world_3d().direct_space_state
+	var feet := player.global_position
+	var target := feet + Vector3(dir.x, 0, dir.z).normalized() * 2.0
+	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + dir * 4.5, 1, [player.get_rid()]))
+	if hit:
+		target = hit.position
+		var n: Vector3 = hit.normal
+		if n.y < 0.6:   # a wall: stand it out from the wall by half its depth
+			var half := f.bounds().size.z * 0.5
+			target += Vector3(n.x, 0, n.z).normalized() * (half + 0.04)
+	var flat := Vector2(target.x - feet.x, target.z - feet.z)
+	var reach := clampf(flat.length(), 1.0 + f.bounds().size.length() * 0.3, 3.8)
+	if flat.length() > 0.01:
+		flat = flat.normalized() * reach
+	target = Vector3(feet.x + flat.x, feet.y + 1.0, feet.z + flat.y)
+	var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(target, target + Vector3.DOWN * 3.0, 1, [player.get_rid()]))
+	target.y = (floor_hit.position as Vector3).y if floor_hit else feet.y - 0.05
+	var xf := Transform3D(Basis(Vector3.UP, _move_yaw), target)
+	f.global_transform = xf
+	var r: int = level.room_at(target)
+	if r != _move_room and r >= 0 and is_instance_valid(culler):
+		_move_room = r
+		culler.reassign(f)   # carried through a doorway: drawn with the room it's in now
+	move_ok = _spot_ok(f, xf)
+	var mat := _overlay_ok if move_ok else _overlay_bad
+	f.mesh.material_overlay = mat
+	for part: Node3D in f.extra:
+		for mi: MeshInstance3D in part.find_children("*", "MeshInstance3D", true, false):
+			mi.material_overlay = mat
+
+
+## Does the furniture fit here: on a floor inside the bunker, clear of walls, other
+## furniture and you.
+func _spot_ok(f: Furniture, xf: Transform3D) -> bool:
+	var lay: GridLayout = level.layout
+	var c := Vector2i(floori(xf.origin.x / GridLayout.CELL), floori(xf.origin.z / GridLayout.CELL))
+	if lay.room_of(c) < 0 or lay.cells[c].stairs:
+		return false
+	if absf(xf.origin.y - lay.ground_of(c)) > 0.08:
+		return false
+	var space := player.get_world_3d().direct_space_state
+	for bx: Array in f.boxes():
+		var q := PhysicsShapeQueryParameters3D.new()
+		var sh := BoxShape3D.new()
+		sh.size = ((bx[1] as Vector3) - Vector3(0.04, 0.04, 0.04)).max(Vector3(0.01, 0.01, 0.01))
+		q.shape = sh
+		q.transform = xf * Transform3D(Basis.from_euler(bx[2]), (bx[0] as Vector3) + Vector3(0, 0.03, 0))
+		q.collision_mask = 1 | 4
+		q.exclude = [f.get_rid()]
+		if not space.intersect_shape(q, 1).is_empty():
+			return false
+	return true
+
+
+func _end_move(place: bool) -> void:
+	var f := moving
+	if f == null:
+		return
+	if place and not move_ok:
+		Hints.say("It doesn't fit there.")
+		return
+	if not place:
+		f.global_transform = _move_from
+	moving = null
+	f.collision_layer = 1 | 2
+	f.mesh.material_overlay = null
+	for part: Node3D in f.extra:
+		for mi: MeshInstance3D in part.find_children("*", "MeshInstance3D", true, false):
+			mi.material_overlay = null
+	for pk: Pickup in _riders:
+		if is_instance_valid(pk):
+			var xf := pk.global_transform
+			f.remove_child(pk)
+			level.add_child(pk)
+			pk.global_transform = xf
+			pk.freeze = false
+	_riders.clear()
+	if place and level is HomeBunker:
+		level.rebake(f)
+	if is_instance_valid(culler):
+		culler.reassign(f)
+	Input.vibrate_handheld(20)
+
+
+static func _overlay(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = c
+	return m
+
+
+## USE: into the machine (or barrel) you're looking at if it takes it, otherwise on
+## yourself (eat, drink, bandage, pills, the gas mask and its filters). Things that
+## aren't used up (a fuel can you've poured) stay in your hand.
+func use_held() -> void:
+	if not held:
+		return
+	var p := held
 	var id := p.item_id
 	var centre := Vector2(world_vp.size) * 0.5
 	var target := pick(centre, p)
 	if target and target.has_method("accepts") and target.accepts(id):
 		viewmodel.reach(centre, "grip")
-		if not target.use_item(id, p):
-			p.release()
+		target.use_item(id, p)
+		if not is_instance_valid(p) or p.consuming:
+			held = null
 		return
+	held = null
 	var had_filter := Vitals.mask_filter
 	var what := Vitals.use(id)
 	if what == "":
-		p.release()
+		held = p
 		var machine := Items.machine_of(id)
 		if id == "gas_mask":
 			Hints.say("You're already wearing a gas mask.")
 		elif id == "filter_cartridge":
 			Hints.say("Put the gas mask on first, then flick the filter down to screw it on.")
 		elif machine != "":
-			Hints.say("That goes in the %s: look at it and flick it down there." % {"generator": "generator", "scrubber": "air scrubber", "purifier": "water purifier"}[machine])
+			Hints.say("That goes in the %s: look at it and press USE." % {"generator": "generator", "scrubber": "air scrubber",
+				"purifier": "water purifier", "barrel": "a fuel barrel (to fill it)"}[machine])
 		else:
 			Hints.say("You can't use that on its own.")
 		return
@@ -506,11 +890,11 @@ func _mask_off() -> void:
 	if not Vitals.mask_on or _out or _travelling or not level.has_method("spawn_item"):
 		return
 	Vitals.mask_on = false
-	if Game.location == "home":
-		Game.stash["gas_mask"] = Game.stash.get("gas_mask", 0) + 1
 	var pk: Pickup = level.spawn_item("gas_mask", player.camera.global_transform * Transform3D(Basis(), HAND))
 	pk.set_meta("filter", Vitals.mask_filter)
-	pk.linear_velocity = -player.camera.global_transform.basis.z * 0.6
+	if held == null and moving == null:
+		pk.grab()
+		held = pk
 	Hints.say("You pull the gas mask off.")
 
 
@@ -524,9 +908,13 @@ func _fade_to(a: float, seconds: float) -> void:
 
 func _stop_hands() -> void:
 	controls.release_all()
-	if held:
+	if moving:
+		_end_move(false)
+	if is_instance_valid(held):
 		held.release()
 	held = null
+	if pack_view and pack_view.visible:
+		pack_view.close()
 	gesture = null
 	viewmodel.unfollow()
 	viewmodel.set_watch(false)
@@ -534,10 +922,11 @@ func _stop_hands() -> void:
 
 ## Sleep in your bunk: until you're rested (at least an hour, at most nine), unless your
 ## body wakes you (bleeding out, choking).
-func sleep() -> void:
+func sleep(med_bed := false) -> void:
 	if _out or _travelling:
 		return
 	_out = true
+	Vitals.heal_rate = 2.0 if med_bed else 1.0
 	_stop_hands()
 	await _fade_to(1.0, 0.9)
 	Vitals.asleep = true
@@ -548,7 +937,9 @@ func sleep() -> void:
 		if Vitals.health < 0.12 or Vitals.choke > 0.25:
 			break
 	Vitals.asleep = false
+	Vitals.heal_rate = 1.0
 	await get_tree().process_frame
+	save_game()
 	await _fade_to(0.0, 1.2)
 	_out = false
 	var woke := "You wake, gasping: the air's gone bad." if Vitals.choke > 0.25 else "You slept %d hours." % roundi(slept / 60.0)
@@ -620,7 +1011,25 @@ func pick(vp_pos: Vector2, ignore: Pickup = null) -> Object:
 		var hit := space.intersect_ray(q)
 		if not hit:
 			continue
-		var solid := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1, skip))
+		# Furniture is tappable too, but what's on or in it (a tin on a shelf, a can in a
+		# crate) comes first: look through it for anything inside its bounds.
+		var through := skip.duplicate()
+		for n in 3:
+			if not hit.collider is Furniture:
+				break
+			var f: Furniture = hit.collider
+			var box := (f.global_transform * f.bounds()).grow(0.08)
+			var ex := through.duplicate()
+			ex.append(f.get_rid())
+			var q2 := PhysicsRayQueryParameters3D.create(from, to, 2, ex)
+			q2.collide_with_areas = true
+			var inner := space.intersect_ray(q2)
+			if not inner or not box.has_point(inner.position):
+				break
+			through = ex
+			q = q2
+			hit = inner
+		var solid := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1, through))
 		if solid and from.distance_to(solid.position) < from.distance_to(hit.position) - SOLID_SLACK:
 			continue
 		var c: Object = hit.collider

@@ -16,6 +16,8 @@ func _ready() -> void:
 			seeds.append(int(a))
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
+	await get_tree().create_timer(0.5, true, true).timeout
+	main.new_game(-1, false)
 	await _wait(0.5)
 	Settings.set_value("subtitles", false)
 	for sd: int in seeds:

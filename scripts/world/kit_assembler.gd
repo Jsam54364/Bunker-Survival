@@ -57,6 +57,24 @@ func add_dynamic(piece: String, world_xf: Transform3D, room: int, variant := "cl
 
 
 ## Bake everything and add the meshes and collision under `parent`.
+## One piece's mesh, lit for where it stands (furniture you've just moved).
+static func bake_piece(piece: String, xf: Transform3D, room: int, variant: String, lamps: Array, ao: Callable,
+		sees: Callable) -> ArrayMesh:
+	var builders := {}
+	for surf: Dictionary in KitLibrary.surfaces(piece):
+		var key := "%s|%s|%s" % [surf.kit, surf.metal, variant]
+		if not builders.has(key):
+			builders[key] = MeshBuilder.new()
+		(builders[key] as MeshBuilder).append(surf.arrays, Transform3D.IDENTITY, room, surf.density)
+	var mesh := ArrayMesh.new()
+	for key: String in builders:
+		var mb: MeshBuilder = builders[key]
+		var parts := key.split("|")
+		mb.bake(lamps, ao, sees, xf)
+		mb.commit(KitLibrary.material(parts[0], parts[1] == "true", parts[2]), mesh)
+	return mesh
+
+
 ## Only the moving pieces added since: something made after the level was built (an item
 ## put back in your hand), lit like the rest.
 func build_loose(lamps: Array, ao: Callable, sees: Callable) -> void:

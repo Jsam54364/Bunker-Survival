@@ -112,6 +112,20 @@ func _collect(level: Node3D) -> void:
 		_static.append({"node": vi, "rooms": rooms, "layers": vi.layers, "shown": true})
 
 
+## Something's been moved (furniture you've carried): put its pieces in the rooms where
+## they are now.
+func reassign(node: Node3D) -> void:
+	for e: Dictionary in _static:
+		if is_instance_valid(e.node) and (e.node == node or node.is_ancestor_of(e.node)):
+			var vi: VisualInstance3D = e.node
+			e.rooms = _rooms_under(vi.global_transform * vi.get_aabb())
+			if e.rooms.is_empty():
+				e.rooms = [room_at(vi.global_position)]
+	_all_visible = not _all_visible   # force the next update to recheck everything
+	visible_rooms = {}
+	update()
+
+
 func _rigid_parent(n: Node, stop: Node) -> Node3D:
 	var p := n.get_parent()
 	while p and p != stop:

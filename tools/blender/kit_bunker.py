@@ -471,6 +471,131 @@ def piece_drum():
     return p
 
 
+def piece_crate_open():
+    """Open-top storage crate (plank sides, corner posts): things put in it stay in it.
+    0.8 x 0.55 m, 0.42 high. Origin floor centre."""
+    p = P("crate_open")
+    w, d, h, t = 0.8, 0.55, 0.42, 0.025
+    p.box((0, 0.03, 0), (w, 0.03, d), "wood", skip=("bottom",))
+    for sz in (-1, 1):
+        p.box((0, h / 2, sz * (d / 2 - t / 2)), (w, h, t), "wood", skip=("bottom",))
+    for sx in (-1, 1):
+        p.box((sx * (w / 2 - t / 2), h / 2, 0), (t, h, d - 2 * t), "wood", skip=("bottom",))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            p.box((sx * (w / 2 - 0.02), h / 2, sz * (d / 2 - 0.02)), (0.05, h + 0.01, 0.05), "olive", skip=("bottom",))
+    for sz in (-1, 1):
+        p.box((0, h * 0.62, sz * (d / 2 + 0.004)), (w * 0.3, 0.05, 0.012), "olive")
+    p.solid((0, 0.03, 0), (w, 0.04, d))
+    for sz in (-1, 1):
+        p.solid((0, h / 2, sz * (d / 2 - t / 2)), (w, h, t))
+    for sx in (-1, 1):
+        p.solid((sx * (w / 2 - t / 2), h / 2, 0), (t, h, d))
+    p.anchors["inside"] = (0, 0.05, 0)
+    return p
+
+
+def piece_fuel_barrel():
+    """Fuel storage drum standing on its end, a hand pump on top and a yellow tap low on
+    the front (+z) over a drip tray. Origin floor centre."""
+    p = P("fuel_barrel")
+    r, h = 0.29, 0.88
+    p.tube((0, 0.05, 0), (0, h + 0.05, 0), r, 12, "red", caps=True)
+    for y in (0.35, 0.65):
+        p.tube((0, y - 0.015, 0), (0, y + 0.015, 0), r + 0.012, 12, "red")
+    for a in range(4):   # a low stand
+        ang = math.tau * a / 4 + math.pi / 4
+        p.box((math.cos(ang) * 0.2, 0.025, math.sin(ang) * 0.2), (0.06, 0.05, 0.06), "steel", skip=("bottom",))
+    top = h + 0.05
+    p.tube((-0.1, top, -0.05), (-0.1, top + 0.32, -0.05), 0.018, 6, "steel", caps=True)
+    p.tube((-0.1, top + 0.3, -0.05), (0.06, top + 0.34, -0.05), 0.012, 5, "steel", caps=True)
+    p.tube((-0.1, top + 0.22, -0.05), (-0.1, top + 0.22, 0.12), 0.012, 5, "steel", caps=True)
+    p.tube((0.13, top, 0.1), (0.13, top + 0.02, 0.1), 0.035, 8, "steel", caps=True)
+    p.tube((0, 0.2, r - 0.02), (0, 0.2, r + 0.07), 0.022, 8, "steel", caps=True)
+    p.box((0, 0.24, r + 0.07), (0.07, 0.03, 0.03), "yellow")
+    p.anchors["tap"] = (0, 0.2, r + 0.08)
+    p.box((0, 0.012, r + 0.14), (0.26, 0.024, 0.2), "steel", skip=("bottom",))
+    p.solid((0, (h + 0.05) / 2, 0), (2 * r, h + 0.05, 2 * r))
+    return p
+
+
+def piece_locker_open():
+    """Steel locker with its door off (the door is separate: locker_door): back, sides,
+    top, two shelves inside. 0.5 wide, 0.5 deep, 1.9 high; the opening faces +z."""
+    p = P("locker_open")
+    w, h, d, t = 0.5, 1.9, 0.5, 0.012
+    p.box((0, h / 2, -d / 2 + t / 2), (w, h, t), "olive")
+    for sx in (-1, 1):
+        p.box((sx * (w / 2 - t / 2), h / 2, 0), (t, h, d), "olive")
+    p.box((0, h - t / 2, 0), (w, t, d), "olive")
+    p.box((0, 0.06, 0), (w, 0.12, d), "olive", skip=("bottom",))
+    for y in LOCKER_SHELVES:
+        p.box((0, y, -0.02), (w - 2 * t, 0.012, d - 0.06), "steel")
+    p.box((0, 1.55, -d / 2 + 0.03), (0.3, 0.012, 0.012), "steel")
+    p.solid((0, h / 2, -d / 2 + t / 2), (w, h, t * 2))
+    for sx in (-1, 1):
+        p.solid((sx * (w / 2 - t / 2), h / 2, 0), (t * 2, h, d))
+    p.solid((0, h - t / 2, 0), (w, t * 2, d))
+    p.solid((0, 0.06, 0), (w, 0.12, d))
+    for y in LOCKER_SHELVES:
+        p.solid((0, y, -0.02), (w, 0.02, d - 0.06))
+    p.anchors["hinge"] = (-w / 2, h / 2, d / 2)
+    return p
+
+
+LOCKER_SHELVES = (0.75, 1.32)
+
+
+def piece_locker_door():
+    """Locker door: hinged at its left edge (the origin), vents near the top and bottom,
+    a small yellow pull on the right."""
+    p = P("locker_door", "dynamic")
+    w, h = 0.5, 1.88
+    p.box((w / 2, 0, 0.006), (w, h, 0.012), "olive")
+    for yy in (h / 2 - 0.18, -h / 2 + 0.22):
+        for k in range(3):
+            p.box((w / 2 + 0.07, yy + k * 0.035, 0.013), (0.12, 0.012, 0.004), "rubber", skip=("back",))
+    p.box((w - 0.05, 0.05, 0.02), (0.025, 0.12, 0.025), "yellow")
+    return p
+
+
+def piece_rack():
+    """Heavy storage rack for the hangar: 2.0 wide, 0.6 deep, 2.4 high, four decks.
+    Origin floor centre; back at z = -0.3."""
+    p = P("rack")
+    w, d, h = 2.0, 0.6, 2.4
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            p.box((sx * (w / 2 - 0.03), h / 2, sz * (d / 2 - 0.03)), (0.06, h, 0.06), "red", skip=("bottom",))
+        for y in (0.6, 1.4, 2.1):
+            p.tube((sx * (w / 2 - 0.03), y - 0.25, -d / 2 + 0.03), (sx * (w / 2 - 0.03), y + 0.25, d / 2 - 0.03), 0.012, 4, "red")
+    for y in RACK_DECKS:
+        p.box((0, y, 0), (w - 0.02, 0.04, d - 0.02), "olive", skip=())
+        for sz in (-1, 1):
+            p.box((0, y - 0.04, sz * (d / 2 - 0.03)), (w - 0.1, 0.08, 0.05), "red", skip=("back",))
+    for y in RACK_DECKS:
+        p.solid((0, y, 0), (w, 0.04, d))
+    for sx in (-1, 1):
+        p.solid((sx * (w / 2 - 0.03), h / 2, 0), (0.06, h, d))
+    return p
+
+
+RACK_DECKS = (0.15, 0.8, 1.45, 2.1)
+
+
+def piece_pallet():
+    """Wooden pallet 1.2 x 0.8 m, 0.14 high. Origin floor centre."""
+    p = P("pallet")
+    w, d = 1.2, 0.8
+    for x in (-0.55, 0.0, 0.55):
+        p.box((x, 0.05, 0), (0.1, 0.1, d), "wood", skip=("bottom",))
+    for k in range(7):
+        z = -d / 2 + 0.06 + k * (d - 0.12) / 6
+        p.box((0, 0.12, z), (w, 0.025, 0.1), "wood")
+    p.solid((0, 0.07, 0), (w, 0.14, d))
+    return p
+
+
 def piece_generator():
     """Diesel generator on a skid, 1.9 x 0.9 m. Exhaust runs up to a 3 m ceiling."""
     p = P("generator")
@@ -745,6 +870,7 @@ PIECES = [
     piece_cable_tray, piece_lamp_ceiling, piece_lamp_wall, piece_switch_plate, piece_switch_lever,
     piece_fuse_box, piece_shelf, piece_shelf_empty, piece_bunk, piece_locker, piece_crate,
     lambda: piece_crate("crate_small", 0.5), piece_drum, piece_generator, piece_workbench,
+    piece_crate_open, piece_fuel_barrel, piece_locker_open, piece_locker_door, piece_rack, piece_pallet,
     piece_table, piece_chair, piece_water_tank, piece_air_filter,
     piece_wall_cracked, piece_ceiling_collapsed, piece_breaker_box, piece_breaker_lever,
     piece_card_reader,
